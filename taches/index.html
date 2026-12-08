@@ -96,13 +96,21 @@ form.dlg{padding:18px;display:grid;gap:14px}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
 .btn.danger{color:var(--bad);margin-right:auto}
 .hint{font-size:.85rem;color:var(--muted)}
+.bell{font-size:1.25rem;width:42px;height:42px;border-radius:12px;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;flex:none}
+.bell.on{border-color:var(--accent)}
+.topr{display:flex;gap:10px;align-items:center}
+.nstatus{background:var(--panel2);border-radius:10px;padding:10px 12px;font-size:.9rem}
+.nstatus.ok{color:var(--good)}.nstatus.warn{color:var(--bad)}
+.tog{display:flex;gap:10px;align-items:center;font-weight:600}
+.tog input{width:22px;height:22px;accent-color:var(--accent);flex:none}
+.btn.cal{width:100%}
 .foot{margin-top:28px;display:flex;gap:16px;justify-content:center;flex-wrap:wrap}
 </style>
 </head><body>
 <div class="wrap">
   <div class="top">
     <h1>Mes Tâches</h1>
-    <span class="today" id="today"></span>
+    <div class="topr"><span class="today" id="today"></span><button class="bell" id="bell" aria-label="Rappels de deadline">🔔</button></div>
   </div>
 
   <div class="tabs" role="tablist">
@@ -185,6 +193,7 @@ form.dlg{padding:18px;display:grid;gap:14px}
         <button type="button" class="chip" data-v="basse">⚪ Basse</button>
       </div></div>
     <div><label class="lbl" for="f-added">Date d'ajout</label><input type="date" id="f-added" required></div>
+    <button type="button" class="btn cal" id="f-cal" hidden>📅 Ajouter un rappel à mon agenda</button>
     <div class="actions">
       <button type="button" class="btn danger" id="f-del" hidden>Supprimer</button>
       <button type="button" class="btn" id="f-cancel">Annuler</button>
@@ -193,6 +202,27 @@ form.dlg{padding:18px;display:grid;gap:14px}
   </form>
 </dialog>
 
+<dialog id="ndlg">
+  <form class="dlg" method="dialog" id="nform">
+    <h2>🔔 Rappels de deadline</h2>
+    <div class="nstatus" id="nstatus"></div>
+    <button type="button" class="btn primary" id="n-perm" hidden>Autoriser les notifications</button>
+    <label class="tog"><input type="checkbox" id="n-on"> Activer les rappels</label>
+    <div class="row2">
+      <div><label class="lbl" for="n-lead">Me prévenir</label>
+        <select id="n-lead"><option value="0">Le jour même</option><option value="1">La veille</option><option value="2">2 jours avant</option><option value="3">3 jours avant</option><option value="7">1 semaine avant</option></select></div>
+      <div><label class="lbl" for="n-time">À partir de</label><input type="time" id="n-time"></div>
+    </div>
+    <label class="tog"><input type="checkbox" id="n-late"> Me rappeler chaque jour les tâches en retard</label>
+    <p class="hint" style="margin:0">Une notification par tâche et par jour, jusqu'à ce qu'elle soit cochée. Elle arrive quand tu ouvres l'appli (ou si elle est déjà ouverte). Sur Android, avec l'appli installée sur l'écran d'accueil, elle peut aussi arriver en arrière-plan, mais pas à l'heure pile.<br>Pour un rappel garanti à l'heure exacte (iPhone compris), ouvre une tâche et touche « 📅 Ajouter un rappel à mon agenda ».</p>
+    <div class="actions">
+      <button type="button" class="btn" id="n-test">Tester</button>
+      <button type="submit" class="btn primary">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="notif-core.js"></script>
 <script>
 const KEY='mes-taches-v1', FKEY='mes-taches-filtres';
 const $=s=>document.querySelector(s);
@@ -210,7 +240,7 @@ const PRIO={haute:{n:0,l:'🔴 Haute'},moyenne:{n:1,l:'🟠 Moyenne'},basse:{n:2
 const pr=t=>PRIO[t.prio]?t.prio:'moyenne';
 const pn=t=>PRIO[pr(t)].n;
 let F={...defaults};try{Object.assign(F,JSON.parse(localStorage.getItem(FKEY))||{});}catch{}
-const save=()=>localStorage.setItem(KEY,JSON.stringify(tasks));
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(tasks));syncIDB();};
 const saveF=()=>localStorage.setItem(FKEY,JSON.stringify(F));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
@@ -330,10 +360,13 @@ function openDlg(t){
   $('#f-added').value=t?t.added:todayISO();
   setPrio(t?pr(t):'moyenne');
   $('#f-del').hidden=!t;
+  $('#f-cal').hidden=!(t&&t.due);
   $('#dlg').showModal();
   if(!t)setTimeout(()=>$('#f-title').focus(),50);
 }
 $('#add').onclick=()=>openDlg();
+$('#f-due').addEventListener('input',()=>{$('#f-cal').hidden=!$('#f-due').value;});
+$('#f-cal').onclick=()=>{const t={id:editing?editing.id:uid(),title:$('#f-title').value.trim()||'Tâche',desc:$('#f-desc').value.trim(),list:$('#f-list').value,due:$('#f-due').value};if(t.due)downloadICS(t);};
 $('#f-cancel').onclick=()=>$('#dlg').close();
 $('#f-del').onclick=()=>{if(editing&&confirm(`Supprimer « ${editing.title} » ?`)){tasks=tasks.filter(x=>x!==editing);save();$('#dlg').close();render();}};
 $('#form').addEventListener('submit',e=>{
@@ -367,7 +400,86 @@ $('#file').onchange=async e=>{
 $('#today').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 render();
 // Rafraîchir les retards quand on revient sur l'app un autre jour
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){$('#today').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});render();}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkNotifs();$('#today').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});render();}});
 if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+// ---- Rappels de deadline ----
+const NKEY='mes-taches-notifs';
+let NS={...NC.DEF};try{Object.assign(NS,JSON.parse(localStorage.getItem(NKEY))||{});}catch{}
+const canNotify='Notification' in window;
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+function syncIDB(){try{NC.set('tasks',tasks);NC.set('settings',NS);}catch(e){}}
+async function showNotif(title,opts){
+  const reg=('serviceWorker' in navigator)&&await navigator.serviceWorker.getRegistration();
+  if(reg)return reg.showNotification(title,opts);
+  new Notification(title,opts);
+}
+function checkNotifs(){if(canNotify&&Notification.permission==='granted'&&NS.on)NC.run(showNotif).catch(()=>{});}
+async function setupPeriodic(){
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    if(!('periodicSync' in reg))return;
+    if(NS.on&&Notification.permission==='granted'){
+      const st=await navigator.permissions.query({name:'periodic-background-sync'});
+      if(st.state==='granted')await reg.periodicSync.register('td-deadlines',{minInterval:3*3600e3});
+    }else await reg.periodicSync.unregister('td-deadlines');
+  }catch(e){}
+}
+function nRender(){
+  $('#bell').classList.toggle('on',NS.on&&canNotify&&Notification.permission==='granted');
+  $('#bell').textContent=NS.on&&canNotify&&Notification.permission==='granted'?'🔔':'🔕';
+  const st=$('#nstatus');let txt,cls='';
+  if(!canNotify){txt=isIOS&&!standalone?"Sur iPhone, les notifications ne marchent que dans l'appli installée : touche Partager puis « Sur l'écran d'accueil », et ouvre Mes Tâches depuis l'icône.":"Ce navigateur ne permet pas les notifications. Tu peux quand même utiliser les rappels d'agenda.";cls='warn';}
+  else if(Notification.permission==='denied'){txt="Les notifications sont bloquées pour ce site. Autorise-les dans les réglages du navigateur ou du téléphone.";cls='warn';}
+  else if(Notification.permission==='default'){txt="Les notifications ne sont pas encore autorisées.";}
+  else {txt=NS.on?'✅ Rappels activés.':'Notifications autorisées, rappels désactivés.';cls=NS.on?'ok':'';}
+  st.textContent=txt;st.className='nstatus '+cls;
+  $('#n-perm').hidden=!(canNotify&&Notification.permission==='default');
+  $('#n-on').checked=NS.on;$('#n-on').disabled=!canNotify||Notification.permission==='denied';
+  $('#n-lead').value=String(NS.lead);$('#n-time').value=NS.time;$('#n-late').checked=NS.late;
+  $('#n-test').disabled=!canNotify||Notification.permission!=='granted';
+}
+function nSave(){
+  NS={on:$('#n-on').checked,lead:+$('#n-lead').value,time:$('#n-time').value||'09:00',late:$('#n-late').checked};
+  localStorage.setItem(NKEY,JSON.stringify(NS));syncIDB();nRender();setupPeriodic();checkNotifs();
+}
+async function askPerm(){
+  if(!canNotify)return;
+  const p=await Notification.requestPermission();
+  if(p==='granted'){$('#n-on').checked=true;nSave();}else nRender();
+}
+$('#bell').onclick=()=>{nRender();$('#ndlg').showModal();};
+$('#n-perm').onclick=askPerm;
+$('#n-on').onchange=()=>{if($('#n-on').checked&&Notification.permission==='default'){askPerm();return;}nSave();};
+['#n-lead','#n-time','#n-late'].forEach(s=>$(s).addEventListener('change',nSave));
+$('#n-test').onclick=async()=>{
+  await showNotif('🔔 Test de rappel',{body:'Les notifications de Mes Tâches fonctionnent.',tag:'td-test',icon:'icon-192.png'});
+  // renvoyer aussi les rappels du jour pour vérifier le contenu
+  await NC.set('sent',{});checkNotifs();
+};
+$('#nform').addEventListener('submit',()=>nSave());
+
+// Rappel dans l'agenda (.ics avec alarme)
+function downloadICS(t){
+  const e=s=>String(s).replace(/\\/g,'\\\\').replace(/;/g,'\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n');
+  const d=t.due.replace(/-/g,''),n=parse(t.due);n.setDate(n.getDate()+1);
+  const [h,m]=(NS.time||'09:00').split(':').map(Number);
+  let mins=h*60+m-NS.lead*1440;const sg=mins<0?'-':'';mins=Math.abs(mins);
+  const trig=`${sg}P${Math.floor(mins/1440)?Math.floor(mins/1440)+'D':''}T${Math.floor(mins%1440/60)}H${mins%60}M`;
+  const stamp=new Date().toISOString().replace(/[-:]/g,'').replace(/\.\d+/,'');
+  const ics=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Mes Taches//FR','CALSCALE:GREGORIAN','BEGIN:VEVENT',
+    `UID:${t.id}-${d}@mes-taches`,`DTSTAMP:${stamp}`,`DTSTART;VALUE=DATE:${d}`,`DTEND;VALUE=DATE:${iso(n).replace(/-/g,'')}`,
+    `SUMMARY:${e('⏰ '+t.title)}`,`DESCRIPTION:${e((t.list==='perso'?'Perso':'Travail')+(t.desc?' — '+t.desc:''))}`,
+    'BEGIN:VALARM','ACTION:DISPLAY',`DESCRIPTION:${e('Deadline : '+t.title)}`,`TRIGGER:${trig}`,'END:VALARM',
+    'END:VEVENT','END:VCALENDAR'].join('\r\n');
+  if(isIOS){location.href='data:text/calendar;charset=utf-8,'+encodeURIComponent(ics);return;}
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([ics],{type:'text/calendar'}));
+  a.download=`deadline-${t.title.replace(/[^\p{L}\p{N}]+/gu,'-').slice(0,40)}.ics`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+nRender();syncIDB();setupPeriodic();
+setTimeout(checkNotifs,800);setInterval(checkNotifs,60e3);
 </script>
 </body></html>
