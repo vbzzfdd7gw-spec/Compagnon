@@ -80,6 +80,14 @@ details[open] .chev{transform:rotate(180deg)}
 .prio.moyenne{background:var(--warn);color:#fff}
 .prio.basse{background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
 .task.done .prio{background:var(--panel2);color:var(--muted)}
+.tag{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:2px 9px;font-size:.8rem;font-weight:600;background:hsl(var(--h) 70% 92%);color:hsl(var(--h) 55% 30%);border:1px solid hsl(var(--h) 50% 80%)}
+@media (prefers-color-scheme:dark){.tag{background:hsl(var(--h) 35% 22%);color:hsl(var(--h) 70% 80%);border-color:hsl(var(--h) 30% 32%)}}
+.chip.tag{padding:6px 12px;font-size:.9rem}
+.chip.tag.on{background:hsl(var(--h) 55% 45%);color:#fff;border-color:hsl(var(--h) 55% 45%)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.task.done .tag{opacity:.7}
+.tag button{font-size:.95rem;line-height:1;opacity:.7;padding:0 0 0 2px}
+.tagin{display:flex;gap:8px}.tagin input{flex:1}
 .ttop{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .task.done .dl{background:var(--panel2);color:var(--muted)}
 .del{color:var(--muted);padding:4px;border-radius:8px;font-size:1.1rem;line-height:1}
@@ -121,7 +129,7 @@ form.dlg{padding:18px;display:grid;gap:14px}
   <details class="filters" id="filters">
     <summary class="fhead"><span>🔍 Filtres et tri <span class="hint" id="factive"></span></span><span class="chev">▾</span></summary>
     <div class="fbody">
-      <input type="search" id="q" placeholder="Rechercher dans le titre ou le descriptif…">
+      <input type="search" id="q" placeholder="Rechercher (titre, descriptif, #étiquette)…">
       <div><span class="lbl">État</span>
         <div class="chips" data-f="status">
           <button class="chip" data-v="all">Toutes</button>
@@ -144,6 +152,8 @@ form.dlg{padding:18px;display:grid;gap:14px}
           <button class="chip" data-v="moyenne">🟠 Moyenne</button>
           <button class="chip" data-v="basse">⚪ Basse</button>
         </div></div>
+      <div id="tagf"><span class="lbl">Étiquette</span>
+        <div class="chips" id="tagchips" data-f="tag"></div></div>
       <div><span class="lbl">Ajoutée</span>
         <div class="chips" data-f="added">
           <button class="chip" data-v="all">Toujours</button>
@@ -186,6 +196,10 @@ form.dlg{padding:18px;display:grid;gap:14px}
         <select id="f-list"><option value="travail">💼 Travail</option><option value="perso">🏡 Perso</option></select></div>
       <div><label class="lbl" for="f-due">Deadline</label><input type="date" id="f-due"></div>
     </div>
+    <div><label class="lbl" for="f-tag">Étiquettes</label>
+      <div class="tags" id="f-tags" style="margin:0 0 8px"></div>
+      <div class="tagin"><input id="f-tag" maxlength="30" placeholder="Ex. : Client, Courses, Urgent…" enterkeyhint="done"><button type="button" class="btn" id="f-tag-add">Ajouter</button></div>
+      <div class="tags" id="f-sugg"></div></div>
     <div><span class="lbl">Priorité</span>
       <div class="chips" id="f-prio">
         <button type="button" class="chip" data-v="haute">🔴 Haute</button>
@@ -235,10 +249,14 @@ const fmt=s=>parse(s).toLocaleDateString('fr-FR',{day:'numeric',month:'short',ye
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let tasks=[];try{tasks=JSON.parse(localStorage.getItem(KEY))||[];}catch{}
-const defaults={list:'travail',status:'todo',due:'all',prio:'all',added:'all',sort:'due',q:''};
+const defaults={list:'travail',status:'todo',due:'all',prio:'all',tag:'all',added:'all',sort:'due',q:''};
 const PRIO={haute:{n:0,l:'🔴 Haute'},moyenne:{n:1,l:'🟠 Moyenne'},basse:{n:2,l:'⚪ Basse'}};
 const pr=t=>PRIO[t.prio]?t.prio:'moyenne';
 const pn=t=>PRIO[pr(t)].n;
+const hue=s=>{let h=0;for(const c of s.toLowerCase())h=(h*31+c.codePointAt(0))%360;return h;};
+const tagHTML=(n,extra='')=>`<span class="tag" style="--h:${hue(n)}" ${extra}>#${esc(n)}</span>`;
+const listTags=l=>{const m=new Map();for(const t of tasks)if(t.list===l)for(const g of t.tags||[]){const k=g.toLowerCase();if(!m.has(k))m.set(k,g);}return [...m.values()].sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));};
+const hasTag=(t,g)=>(t.tags||[]).some(x=>x.toLowerCase()===g.toLowerCase());
 let F={...defaults};try{Object.assign(F,JSON.parse(localStorage.getItem(FKEY))||{});}catch{}
 const save=()=>{localStorage.setItem(KEY,JSON.stringify(tasks));syncIDB();};
 const saveF=()=>localStorage.setItem(FKEY,JSON.stringify(F));
@@ -277,7 +295,8 @@ function match(t){
     if(F.added==='month'&&a>30)return false;
     if(F.added==='older'&&a<=30)return false;
   }
-  if(F.q){const q=F.q.toLowerCase();if(!(t.title+' '+(t.desc||'')).toLowerCase().includes(q))return false;}
+  if(F.tag!=='all'&&!hasTag(t,F.tag))return false;
+  if(F.q){const q=F.q.toLowerCase();if(!(t.title+' '+(t.desc||'')+' '+(t.tags||[]).map(g=>'#'+g).join(' ')).toLowerCase().includes(q))return false;}
   return true;
 }
 function sorter(a,b){
@@ -300,9 +319,13 @@ function render(){
   document.body.classList.toggle('perso',F.list==='perso');
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.list===F.list));
   for(const l of ['travail','perso'])$('#c-'+l).textContent=tasks.filter(t=>t.list===l&&!t.done).length;
-  document.querySelectorAll('.chips').forEach(g=>g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',F[g.dataset.f]===c.dataset.v)));
+  const lt=listTags(F.list);
+  $('#tagf').hidden=!lt.length&&F.tag==='all';
+  const tl=F.tag!=='all'&&!lt.some(g=>g.toLowerCase()===F.tag.toLowerCase())?[...lt,F.tag]:lt;
+  $('#tagchips').innerHTML=`<button class="chip" data-v="all">Toutes</button>`+tl.map(g=>`<button class="chip tag" style="--h:${hue(g)}" data-v="${esc(g)}">#${esc(g)}</button>`).join('');
+  document.querySelectorAll('.chips[data-f]').forEach(g=>g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',F[g.dataset.f]===c.dataset.v)));
   if($('#q').value!==F.q)$('#q').value=F.q;
-  const n=['status','due','prio','added','sort'].filter(k=>F[k]!==defaults[k]).length+(F.q?1:0);
+  const n=['status','due','prio','tag','added','sort'].filter(k=>F[k]!==defaults[k]).length+(F.q?1:0);
   $('#factive').textContent=n?`· ${n} actif${n>1?'s':''}`:'';
 
   const shown=tasks.filter(match).sort(sorter);
@@ -323,6 +346,7 @@ function render(){
       <div class="tbody" data-act="edit">
         <div class="ttop"><span class="prio ${pr(t)}">${PRIO[pr(t)].l}</span><span class="ttitle">${esc(t.title)}</span></div>
         ${t.desc?`<div class="tdesc">${esc(t.desc)}</div>`:''}
+        ${(t.tags||[]).length?`<div class="tags">${t.tags.map(g=>tagHTML(g,`data-act="tag" data-tag="${esc(g)}" role="button"`)).join('')}</div>`:''}
         <div class="meta">
           <span>📅 Ajoutée le ${fmt(t.added)}</span>
           ${t.due?`<span>⏰ Deadline : ${fmt(t.due)}</span><span class="dl ${di.cls}">${t.done?'Faite':di.txt}</span>`:''}
@@ -336,17 +360,35 @@ function render(){
 $('#list').addEventListener('click',e=>{
   const el=e.target.closest('[data-act]');if(!el)return;
   const id=el.closest('.task').dataset.id;const t=tasks.find(x=>x.id===id);if(!t)return;
+  if(el.dataset.act==='tag'){F.tag=el.dataset.tag;saveF();render();window.scrollTo({top:0,behavior:'smooth'});return;}
   if(el.dataset.act==='toggle'){t.done=!t.done;t.doneAt=t.done?todayISO():null;save();render();}
   else if(el.dataset.act==='del'){if(confirm(`Supprimer « ${t.title} » ?`)){tasks=tasks.filter(x=>x!==t);save();render();}}
   else openDlg(t);
 });
-document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{F.list=b.dataset.list;saveF();render();});
-document.querySelectorAll('.chips').forEach(g=>g.addEventListener('click',e=>{const c=e.target.closest('.chip');if(!c)return;F[g.dataset.f]=c.dataset.v;saveF();render();}));
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{if(F.list!==b.dataset.list)F.tag='all';F.list=b.dataset.list;saveF();render();});
+document.querySelectorAll('.chips[data-f]').forEach(g=>g.addEventListener('click',e=>{const c=e.target.closest('.chip');if(!c)return;F[g.dataset.f]=c.dataset.v;saveF();render();}));
 $('#q').addEventListener('input',e=>{F.q=e.target.value.trim();saveF();render();});
 $('#reset').onclick=()=>{F={...defaults,list:F.list};saveF();render();};
 $('#clear').onclick=()=>{const n=tasks.filter(t=>t.list===F.list&&t.done).length;if(confirm(`Supprimer définitivement ${n} tâche${n>1?'s':''} faite${n>1?'s':''} ?`)){tasks=tasks.filter(t=>!(t.list===F.list&&t.done));save();render();}};
 
 // Dialogue ajout / modification
+let fTags=[];
+function renderFTags(){
+  $('#f-tags').innerHTML=fTags.map((g,i)=>`<span class="tag" style="--h:${hue(g)}">#${esc(g)}<button type="button" data-i="${i}" aria-label="Retirer">×</button></span>`).join('');
+  $('#f-tags').style.display=fTags.length?'':'none';
+  const sug=listTags($('#f-list').value).filter(g=>!fTags.some(x=>x.toLowerCase()===g.toLowerCase()));
+  $('#f-sugg').innerHTML=sug.length?sug.map(g=>`<button type="button" class="tag" style="--h:${hue(g)}" data-g="${esc(g)}">+ ${esc(g)}</button>`).join(''):'';
+}
+function addTag(v){
+  for(let g of v.split(',')){g=g.trim().replace(/^#+/,'').replace(/\s+/g,' ').slice(0,30);
+    if(g&&!fTags.some(x=>x.toLowerCase()===g.toLowerCase()))fTags.push(g);}
+  $('#f-tag').value='';renderFTags();
+}
+$('#f-tag').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===','){e.preventDefault();addTag($('#f-tag').value);}});
+$('#f-tag-add').onclick=()=>{addTag($('#f-tag').value);$('#f-tag').focus();};
+$('#f-tags').addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b){fTags.splice(+b.dataset.i,1);renderFTags();}});
+$('#f-sugg').addEventListener('click',e=>{const b=e.target.closest('button[data-g]');if(b)addTag(b.dataset.g);});
+$('#f-list').addEventListener('change',renderFTags);
 let editing=null,fPrio='moyenne';
 const setPrio=v=>{fPrio=v;document.querySelectorAll('#f-prio .chip').forEach(c=>c.classList.toggle('on',c.dataset.v===v));};
 $('#f-prio').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c)setPrio(c.dataset.v);});
@@ -359,6 +401,7 @@ function openDlg(t){
   $('#f-due').value=t?(t.due||''):'';
   $('#f-added').value=t?t.added:todayISO();
   setPrio(t?pr(t):'moyenne');
+  fTags=t?[...(t.tags||[])]:(F.tag!=='all'?[F.tag]:[]);$('#f-tag').value='';renderFTags();
   $('#f-del').hidden=!t;
   $('#f-cal').hidden=!(t&&t.due);
   $('#dlg').showModal();
@@ -372,7 +415,8 @@ $('#f-del').onclick=()=>{if(editing&&confirm(`Supprimer « ${editing.title} » ?
 $('#form').addEventListener('submit',e=>{
   e.preventDefault();
   const title=$('#f-title').value.trim();if(!title)return;
-  const data={title,desc:$('#f-desc').value.trim(),list:$('#f-list').value,due:$('#f-due').value||null,prio:fPrio,added:$('#f-added').value||todayISO()};
+  if($('#f-tag').value.trim())addTag($('#f-tag').value);
+  const data={title,desc:$('#f-desc').value.trim(),list:$('#f-list').value,due:$('#f-due').value||null,prio:fPrio,tags:[...fTags],added:$('#f-added').value||todayISO()};
   if(editing)Object.assign(editing,data);
   else tasks.push({id:uid(),created:Date.now(),done:false,doneAt:null,...data});
   if(data.list!==F.list)F.list=data.list,saveF();
@@ -391,7 +435,7 @@ $('#file').onchange=async e=>{
   try{
     const d=JSON.parse(await f.text());const arr=Array.isArray(d)?d:d.tasks;
     if(!Array.isArray(arr))throw 0;
-    const ok=arr.filter(t=>t&&typeof t.title==='string'&&(t.list==='travail'||t.list==='perso')).map(t=>({id:t.id||uid(),created:t.created||Date.now(),done:!!t.done,doneAt:t.doneAt||null,title:t.title,desc:t.desc||'',list:t.list,due:t.due||null,prio:PRIO[t.prio]?t.prio:'moyenne',added:t.added||todayISO()}));
+    const ok=arr.filter(t=>t&&typeof t.title==='string'&&(t.list==='travail'||t.list==='perso')).map(t=>({id:t.id||uid(),created:t.created||Date.now(),done:!!t.done,doneAt:t.doneAt||null,title:t.title,desc:t.desc||'',list:t.list,due:t.due||null,prio:PRIO[t.prio]?t.prio:'moyenne',tags:Array.isArray(t.tags)?t.tags.filter(g=>typeof g==='string'&&g.trim()).map(g=>g.trim().slice(0,30)):[],added:t.added||todayISO()}));
     if(!confirm(`Importer ${ok.length} tâche(s) ? Elles remplaceront les ${tasks.length} tâche(s) actuelles.`))return;
     tasks=ok;save();render();
   }catch{alert("Ce fichier n'est pas une sauvegarde valide.");}

@@ -1,6 +1,6 @@
 // Mes Tâches : fonctionnement hors connexion
 importScripts('notif-core.js');
-const V='td-3';
+const V='td-4';
 const CORE=['./','index.html','manifest.webmanifest','icon.svg','notif-core.js','icon-192.png','icon-512.png','apple-touch-icon.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(CORE)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('td-')&&k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
