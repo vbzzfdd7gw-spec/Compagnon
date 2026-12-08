@@ -75,6 +75,12 @@ details[open] .chev{transform:rotate(180deg)}
 .dl.late{background:var(--bad);color:#fff}
 .dl.soon{background:var(--warn);color:#fff}
 .dl.ok{color:var(--fg)}
+.prio{font-weight:700;border-radius:999px;padding:1px 8px;font-size:.78rem}
+.prio.haute{background:var(--bad);color:#fff}
+.prio.moyenne{background:var(--warn);color:#fff}
+.prio.basse{background:var(--panel2);color:var(--muted);border:1px solid var(--line)}
+.task.done .prio{background:var(--panel2);color:var(--muted)}
+.ttop{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .task.done .dl{background:var(--panel2);color:var(--muted)}
 .del{color:var(--muted);padding:4px;border-radius:8px;font-size:1.1rem;line-height:1}
 .empty{text-align:center;color:var(--muted);padding:36px 12px}
@@ -123,6 +129,13 @@ form.dlg{padding:18px;display:grid;gap:14px}
           <button class="chip" data-v="month">30 prochains jours</button>
           <button class="chip" data-v="none">Sans deadline</button>
         </div></div>
+      <div><span class="lbl">Priorité</span>
+        <div class="chips" data-f="prio">
+          <button class="chip" data-v="all">Toutes</button>
+          <button class="chip" data-v="haute">🔴 Haute</button>
+          <button class="chip" data-v="moyenne">🟠 Moyenne</button>
+          <button class="chip" data-v="basse">⚪ Basse</button>
+        </div></div>
       <div><span class="lbl">Ajoutée</span>
         <div class="chips" data-f="added">
           <button class="chip" data-v="all">Toujours</button>
@@ -134,6 +147,7 @@ form.dlg{padding:18px;display:grid;gap:14px}
       <div><span class="lbl">Trier par</span>
         <div class="chips" data-f="sort">
           <button class="chip" data-v="due">Deadline la plus proche</button>
+          <button class="chip" data-v="prio">Priorité</button>
           <button class="chip" data-v="added-desc">Ajout récent</button>
           <button class="chip" data-v="added-asc">Ajout ancien</button>
           <button class="chip" data-v="alpha">A → Z</button>
@@ -164,6 +178,12 @@ form.dlg{padding:18px;display:grid;gap:14px}
         <select id="f-list"><option value="travail">💼 Travail</option><option value="perso">🏡 Perso</option></select></div>
       <div><label class="lbl" for="f-due">Deadline</label><input type="date" id="f-due"></div>
     </div>
+    <div><span class="lbl">Priorité</span>
+      <div class="chips" id="f-prio">
+        <button type="button" class="chip" data-v="haute">🔴 Haute</button>
+        <button type="button" class="chip" data-v="moyenne">🟠 Moyenne</button>
+        <button type="button" class="chip" data-v="basse">⚪ Basse</button>
+      </div></div>
     <div><label class="lbl" for="f-added">Date d'ajout</label><input type="date" id="f-added" required></div>
     <div class="actions">
       <button type="button" class="btn danger" id="f-del" hidden>Supprimer</button>
@@ -185,7 +205,10 @@ const fmt=s=>parse(s).toLocaleDateString('fr-FR',{day:'numeric',month:'short',ye
 const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let tasks=[];try{tasks=JSON.parse(localStorage.getItem(KEY))||[];}catch{}
-const defaults={list:'travail',status:'todo',due:'all',added:'all',sort:'due',q:''};
+const defaults={list:'travail',status:'todo',due:'all',prio:'all',added:'all',sort:'due',q:''};
+const PRIO={haute:{n:0,l:'🔴 Haute'},moyenne:{n:1,l:'🟠 Moyenne'},basse:{n:2,l:'⚪ Basse'}};
+const pr=t=>PRIO[t.prio]?t.prio:'moyenne';
+const pn=t=>PRIO[pr(t)].n;
 let F={...defaults};try{Object.assign(F,JSON.parse(localStorage.getItem(FKEY))||{});}catch{}
 const save=()=>localStorage.setItem(KEY,JSON.stringify(tasks));
 const saveF=()=>localStorage.setItem(FKEY,JSON.stringify(F));
@@ -216,6 +239,7 @@ function match(t){
       if(F.due==='month'&&!(d>=0&&d<=30))return false;
     }
   }
+  if(F.prio!=='all'&&pr(t)!==F.prio)return false;
   if(F.added!=='all'){
     const a=-daysFrom(t.added);
     if(F.added==='today'&&a!==0)return false;
@@ -231,11 +255,12 @@ function sorter(a,b){
   switch(F.sort){
     case 'added-desc':return b.added.localeCompare(a.added)||b.created-a.created;
     case 'added-asc':return a.added.localeCompare(b.added)||a.created-b.created;
+    case 'prio':return pn(a)-pn(b)||(a.due&&b.due?a.due.localeCompare(b.due):a.due?-1:b.due?1:0)||b.created-a.created;
     case 'alpha':return a.title.localeCompare(b.title,'fr',{sensitivity:'base'});
     default:
-      if(!a.due&&!b.due)return b.created-a.created;
+      if(!a.due&&!b.due)return pn(a)-pn(b)||b.created-a.created;
       if(!a.due)return 1;if(!b.due)return -1;
-      return a.due.localeCompare(b.due)||b.created-a.created;
+      return a.due.localeCompare(b.due)||pn(a)-pn(b)||b.created-a.created;
   }
 }
 
@@ -247,7 +272,7 @@ function render(){
   for(const l of ['travail','perso'])$('#c-'+l).textContent=tasks.filter(t=>t.list===l&&!t.done).length;
   document.querySelectorAll('.chips').forEach(g=>g.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',F[g.dataset.f]===c.dataset.v)));
   if($('#q').value!==F.q)$('#q').value=F.q;
-  const n=['status','due','added','sort'].filter(k=>F[k]!==defaults[k]).length+(F.q?1:0);
+  const n=['status','due','prio','added','sort'].filter(k=>F[k]!==defaults[k]).length+(F.q?1:0);
   $('#factive').textContent=n?`· ${n} actif${n>1?'s':''}`:'';
 
   const shown=tasks.filter(match).sort(sorter);
@@ -266,7 +291,7 @@ function render(){
     return `<div class="task${t.done?' done':''}${late?' late':''}" data-id="${t.id}">
       <button class="check" data-act="toggle" aria-label="${t.done?'Marquer à faire':'Marquer comme faite'}">${CHECK}</button>
       <div class="tbody" data-act="edit">
-        <div class="ttitle">${esc(t.title)}</div>
+        <div class="ttop"><span class="prio ${pr(t)}">${PRIO[pr(t)].l}</span><span class="ttitle">${esc(t.title)}</span></div>
         ${t.desc?`<div class="tdesc">${esc(t.desc)}</div>`:''}
         <div class="meta">
           <span>📅 Ajoutée le ${fmt(t.added)}</span>
@@ -292,7 +317,9 @@ $('#reset').onclick=()=>{F={...defaults,list:F.list};saveF();render();};
 $('#clear').onclick=()=>{const n=tasks.filter(t=>t.list===F.list&&t.done).length;if(confirm(`Supprimer définitivement ${n} tâche${n>1?'s':''} faite${n>1?'s':''} ?`)){tasks=tasks.filter(t=>!(t.list===F.list&&t.done));save();render();}};
 
 // Dialogue ajout / modification
-let editing=null;
+let editing=null,fPrio='moyenne';
+const setPrio=v=>{fPrio=v;document.querySelectorAll('#f-prio .chip').forEach(c=>c.classList.toggle('on',c.dataset.v===v));};
+$('#f-prio').addEventListener('click',e=>{const c=e.target.closest('.chip');if(c)setPrio(c.dataset.v);});
 function openDlg(t){
   editing=t||null;
   $('#dtitle').textContent=t?'Modifier la tâche':'Nouvelle tâche';
@@ -301,6 +328,7 @@ function openDlg(t){
   $('#f-list').value=t?t.list:F.list;
   $('#f-due').value=t?(t.due||''):'';
   $('#f-added').value=t?t.added:todayISO();
+  setPrio(t?pr(t):'moyenne');
   $('#f-del').hidden=!t;
   $('#dlg').showModal();
   if(!t)setTimeout(()=>$('#f-title').focus(),50);
@@ -311,7 +339,7 @@ $('#f-del').onclick=()=>{if(editing&&confirm(`Supprimer « ${editing.title} » ?
 $('#form').addEventListener('submit',e=>{
   e.preventDefault();
   const title=$('#f-title').value.trim();if(!title)return;
-  const data={title,desc:$('#f-desc').value.trim(),list:$('#f-list').value,due:$('#f-due').value||null,added:$('#f-added').value||todayISO()};
+  const data={title,desc:$('#f-desc').value.trim(),list:$('#f-list').value,due:$('#f-due').value||null,prio:fPrio,added:$('#f-added').value||todayISO()};
   if(editing)Object.assign(editing,data);
   else tasks.push({id:uid(),created:Date.now(),done:false,doneAt:null,...data});
   if(data.list!==F.list)F.list=data.list,saveF();
@@ -330,7 +358,7 @@ $('#file').onchange=async e=>{
   try{
     const d=JSON.parse(await f.text());const arr=Array.isArray(d)?d:d.tasks;
     if(!Array.isArray(arr))throw 0;
-    const ok=arr.filter(t=>t&&typeof t.title==='string'&&(t.list==='travail'||t.list==='perso')).map(t=>({id:t.id||uid(),created:t.created||Date.now(),done:!!t.done,doneAt:t.doneAt||null,title:t.title,desc:t.desc||'',list:t.list,due:t.due||null,added:t.added||todayISO()}));
+    const ok=arr.filter(t=>t&&typeof t.title==='string'&&(t.list==='travail'||t.list==='perso')).map(t=>({id:t.id||uid(),created:t.created||Date.now(),done:!!t.done,doneAt:t.doneAt||null,title:t.title,desc:t.desc||'',list:t.list,due:t.due||null,prio:PRIO[t.prio]?t.prio:'moyenne',added:t.added||todayISO()}));
     if(!confirm(`Importer ${ok.length} tâche(s) ? Elles remplaceront les ${tasks.length} tâche(s) actuelles.`))return;
     tasks=ok;save();render();
   }catch{alert("Ce fichier n'est pas une sauvegarde valide.");}
