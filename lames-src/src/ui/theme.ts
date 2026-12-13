@@ -1,21 +1,31 @@
+import type Phaser from 'phaser';
+
 /** Ambiance dark fantasy : fond sombre, parchemin, police à empattement. */
 export const THEME = {
-  background: 0x14110f,
-  floor: 0x3b342c,
-  wall: 0x1c1814,
-  wallEdge: 0x0e0c0a,
-  gridLine: 0x2a241e,
-  reachable: 0x4f8fd0,
-  path: 0xe8c66a,
-  attackable: 0xd04f4f,
-  parchment: 0xd9c7a3,
-  parchmentDark: 0xb8a37c,
+  background: 0x0f0c0a,
+  parchment: 0xe3d2ab,
+  parchmentDark: 0xb59b6a,
+  panel: 0x1d1813,
+  panelEdge: 0x5a4630,
+  reachable: 0x6aa8e8,
+  path: 0xf0cf72,
+  danger: 0xe0503c,
   ink: '#2b2118',
-  text: '#e8dcc0',
-  textDim: '#9c8f78',
-  gold: '#e8c66a',
-  red: '#e06a5a',
-  green: '#8fd06a',
-  titleFont: 'Georgia, "Times New Roman", serif',
-  bodyFont: 'Georgia, "Times New Roman", serif',
+  text: '#ecdfc2',
+  textDim: '#a39477',
+  gold: '#f0cf72',
+  red: '#ff7a64',
+  green: '#9be07a',
+  blue: '#8cc4ff',
+  titleFont: 'Cinzel, Georgia, serif',
+  bodyFont: '"EB Garamond", Georgia, serif',
 } as const;
+
+/** Style de texte par défaut. */
+export function textStyle(size: number, color: string = THEME.text, extra: Phaser.Types.GameObjects.Text.TextStyle = {}) {
+  return { fontFamily: THEME.bodyFont, fontSize: `${size}px`, color, ...extra };
+}
+
+export function titleStyle(size: number, color: string = THEME.gold, extra: Phaser.Types.GameObjects.Text.TextStyle = {}) {
+  return { fontFamily: THEME.titleFont, fontSize: `${size}px`, color, ...extra };
+}

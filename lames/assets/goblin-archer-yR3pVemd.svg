@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="35%" r="65%">
+      <stop offset="0" stop-color="#5a4a2a"/><stop offset="1" stop-color="#16120a"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#c46a4a"/><stop offset="0.5" stop-color="#7a2e1e"/><stop offset="1" stop-color="#3a140c"/>
+    </linearGradient>
+    <linearGradient id="skin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9cc45a"/><stop offset="1" stop-color="#4f7a2a"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e6e2d6"/><stop offset="1" stop-color="#7a746a"/>
+    </linearGradient>
+    <clipPath id="clip"><circle cx="64" cy="64" r="54"/></clipPath>
+  </defs>
+  <circle cx="64" cy="64" r="62" fill="#120806"/>
+  <circle cx="64" cy="64" r="60" fill="url(#ring)"/>
+  <circle cx="64" cy="64" r="54" fill="url(#bg)"/>
+  <g clip-path="url(#clip)">
+    <!-- carquois et flèches -->
+    <rect x="84" y="78" width="14" height="40" rx="4" transform="rotate(20 91 98)" fill="#5a3a1e" stroke="#2a1a0e" stroke-width="2"/>
+    <path d="M92 76 L98 60 M97 79 L104 64 M88 76 L92 60" stroke="#c9b07a" stroke-width="2"/>
+    <path d="M96 58 L100 62 L98 56 Z M103 62 L106 66 L105 60 Z M90 58 L94 62 L91 56 Z" fill="#d8d0b8"/>
+    <!-- corps : cuir -->
+    <path d="M24 128 C26 102 42 92 64 92 C86 92 102 102 104 128 Z" fill="#6b4a2a" stroke="#2a1a0e" stroke-width="2"/>
+    <path d="M40 104 L88 104" stroke="#3e2a16" stroke-width="3"/>
+    <circle cx="50" cy="104" r="2.5" fill="#c9b07a"/><circle cx="78" cy="104" r="2.5" fill="#c9b07a"/>
+    <!-- oreilles -->
+    <path d="M46 58 L10 40 L44 72 Z" fill="url(#skin)" stroke="#24360f" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M82 58 L118 40 L84 72 Z" fill="url(#skin)" stroke="#24360f" stroke-width="2" stroke-linejoin="round"/>
+    <path d="M40 58 L20 46" stroke="#2f4a16" stroke-width="2"/><path d="M88 58 L108 46" stroke="#2f4a16" stroke-width="2"/>
+    <!-- tête -->
+    <ellipse cx="64" cy="66" rx="22" ry="24" fill="url(#skin)" stroke="#24360f" stroke-width="2"/>
+    <!-- sourcils et yeux -->
+    <path d="M48 56 L60 60" stroke="#24360f" stroke-width="3" stroke-linecap="round"/>
+    <path d="M80 56 L68 60" stroke="#24360f" stroke-width="3" stroke-linecap="round"/>
+    <ellipse cx="55" cy="64" rx="5" ry="4" fill="#f4e04a" stroke="#24360f" stroke-width="1.5"/>
+    <ellipse cx="73" cy="64" rx="5" ry="4" fill="#f4e04a" stroke="#24360f" stroke-width="1.5"/>
+    <ellipse cx="55" cy="64" rx="1.4" ry="3.2" fill="#140c04"/>
+    <ellipse cx="73" cy="64" rx="1.4" ry="3.2" fill="#140c04"/>
+    <!-- nez -->
+    <path d="M64 66 L60 75 L68 75 Z" fill="#5f8a30" stroke="#24360f" stroke-width="1.5" stroke-linejoin="round"/>
+    <!-- bouche et crocs -->
+    <path d="M50 80 Q64 90 78 80 Q64 86 50 80 Z" fill="#3a0e0a" stroke="#24360f" stroke-width="1.5"/>
+    <path d="M54 81 L56 86 L58 82 Z M70 82 L72 86 L74 81 Z" fill="#f4eed6"/>
+    <!-- capuche -->
+    <path d="M40 66 C38 36 90 36 88 66 C84 50 44 50 40 66 Z" fill="#3e4a2a" stroke="#1a220e" stroke-width="2"/>
+    <!-- arc -->
+    <path d="M18 34 Q46 80 22 122" fill="none" stroke="#7a5228" stroke-width="5" stroke-linecap="round"/>
+    <path d="M18 34 L22 122" stroke="#e8e0c8" stroke-width="1.2"/>
+  </g>
+  <circle cx="64" cy="64" r="54" fill="none" stroke="#120806" stroke-width="2"/>
+</svg>
