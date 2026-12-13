@@ -1,0 +1,21 @@
+/** Ambiance dark fantasy : fond sombre, parchemin, police à empattement. */
+export const THEME = {
+  background: 0x14110f,
+  floor: 0x3b342c,
+  wall: 0x1c1814,
+  wallEdge: 0x0e0c0a,
+  gridLine: 0x2a241e,
+  reachable: 0x4f8fd0,
+  path: 0xe8c66a,
+  attackable: 0xd04f4f,
+  parchment: 0xd9c7a3,
+  parchmentDark: 0xb8a37c,
+  ink: '#2b2118',
+  text: '#e8dcc0',
+  textDim: '#9c8f78',
+  gold: '#e8c66a',
+  red: '#e06a5a',
+  green: '#8fd06a',
+  titleFont: 'Georgia, "Times New Roman", serif',
+  bodyFont: 'Georgia, "Times New Roman", serif',
+} as const;
