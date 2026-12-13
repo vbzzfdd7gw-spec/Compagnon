@@ -1,13 +1,6 @@
 import Phaser from 'phaser';
 import { seededRng, type Rng } from '../rules/dice';
-import warriorUrl from '../assets/warrior.svg?url';
-import goblinUrl from '../assets/goblin.svg?url';
-import goblinArcherUrl from '../assets/goblin-archer.svg?url';
-import iconAttack from '../assets/icon-attack.svg?url';
-import iconDash from '../assets/icon-dash.svg?url';
-import iconDisengage from '../assets/icon-disengage.svg?url';
-import iconSecondWind from '../assets/icon-secondwind.svg?url';
-import iconEndTurn from '../assets/icon-endturn.svg?url';
+import { TOKEN_KEYS, tokenUri } from '../assets/tokens';
 
 /** Taille des textures générées ; l'affichage les met à l'échelle de la case. */
 export const CELL = 52;
@@ -20,20 +13,19 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload(): void {
-    const token = { width: 128, height: 128 };
-    this.load.svg('token-warrior', warriorUrl, token);
-    this.load.svg('token-goblin', goblinUrl, token);
-    this.load.svg('token-goblin-archer', goblinArcherUrl, token);
-    const icon = { width: 64, height: 64 };
-    this.load.svg('icon-attack', iconAttack, icon);
-    this.load.svg('icon-dash', iconDash, icon);
-    this.load.svg('icon-disengage', iconDisengage, icon);
-    this.load.svg('icon-secondwind', iconSecondWind, icon);
-    this.load.svg('icon-endturn', iconEndTurn, icon);
+    // Jetons rastérisés à la taille d'affichage pour rester nets.
+    const size = Math.max(64, Math.min(256, Number(this.registry.get('tokenPx')) || 128));
+    for (const key of TOKEN_KEYS) {
+      if (!this.textures.exists(key)) this.load.svg(key, tokenUri(key), { width: size, height: size });
+    }
   }
 
   create(): void {
     const rng = seededRng(1234);
+    if (this.textures.exists('wall')) {
+      this.scene.start('battle');
+      return;
+    }
     for (let i = 0; i < FLOOR_VARIANTS; i++) this.makeFloor(`floor-${i}`, rng);
     this.makeWall(rng);
     this.makeCrate();
