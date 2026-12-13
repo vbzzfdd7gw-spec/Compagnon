@@ -6,6 +6,8 @@ export default defineConfig({
   build: {
     outDir: '../lames',
     emptyOutDir: true,
+    // Les SVG restent des fichiers séparés : le chargeur SVG de Phaser ne lit pas les SVG intégrés au code.
+    assetsInlineLimit: 0,
     chunkSizeWarningLimit: 2000,
   },
   test: {

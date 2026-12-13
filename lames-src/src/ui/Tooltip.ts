@@ -1,29 +1,45 @@
 import Phaser from 'phaser';
-import { THEME } from './theme';
+import { textStyle, THEME } from './theme';
+
+export interface TooltipLine {
+  text: string;
+  color?: string;
+  bold?: boolean;
+}
 
 /** Infobulle qui suit le pointeur. */
 export class Tooltip {
   private container: Phaser.GameObjects.Container;
-  private bg: Phaser.GameObjects.Rectangle;
-  private text: Phaser.GameObjects.Text;
+  private bg: Phaser.GameObjects.Graphics;
+  private texts: Phaser.GameObjects.Text[] = [];
 
   constructor(private scene: Phaser.Scene) {
-    this.bg = scene.add.rectangle(0, 0, 10, 10, 0x1f1a15, 0.95).setOrigin(0).setStrokeStyle(1, THEME.parchmentDark);
-    this.text = scene.add.text(8, 6, '', {
-      fontFamily: THEME.bodyFont,
-      fontSize: '14px',
-      color: THEME.text,
-      lineSpacing: 2,
-    });
-    this.container = scene.add.container(0, 0, [this.bg, this.text]).setDepth(1000).setVisible(false);
+    this.bg = scene.add.graphics();
+    this.container = scene.add.container(0, 0, [this.bg]).setDepth(1000).setVisible(false);
   }
 
-  show(x: number, y: number, lines: string[]): void {
-    this.text.setText(lines);
-    this.bg.setSize(this.text.width + 16, this.text.height + 12);
-    const { width, height } = this.scene.scale;
-    const px = Math.min(x + 16, width - this.bg.width - 4);
-    const py = Math.min(y + 16, height - this.bg.height - 4);
+  show(x: number, y: number, lines: (TooltipLine | string)[]): void {
+    for (const t of this.texts) t.destroy();
+    this.texts = [];
+    let cy = 8;
+    let w = 0;
+    for (const raw of lines) {
+      const line = typeof raw === 'string' ? { text: raw } : raw;
+      const t = this.scene.add.text(12, cy, line.text, textStyle(16, line.color ?? THEME.text, { fontStyle: line.bold ? 'bold' : 'normal' }));
+      this.container.add(t);
+      this.texts.push(t);
+      cy += t.height + 1;
+      w = Math.max(w, t.width);
+    }
+    const width = w + 24;
+    const height = cy + 8;
+    this.bg.clear();
+    this.bg.fillStyle(0x15110d, 0.96).fillRoundedRect(0, 0, width, height, 6);
+    this.bg.lineStyle(1.5, THEME.parchmentDark).strokeRoundedRect(0, 0, width, height, 6);
+    const sw = this.scene.scale.width;
+    const sh = this.scene.scale.height;
+    const px = x + 20 + width > sw ? x - width - 12 : x + 20;
+    const py = Math.min(y + 16, sh - height - 4);
     this.container.setPosition(px, py).setVisible(true);
   }
 
