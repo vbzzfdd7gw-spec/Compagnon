@@ -1,194 +1,293 @@
 import Phaser from 'phaser';
-import { PROTOTYPE_ENCOUNTER } from '../data/encounters';
-import { estimateDamage, hitChance } from '../rules/attack';
+import { ACTIONS } from '../data/actions';
 import { applyAiStep, nextAiStep } from '../rules/ai';
+import { canUse, isValidTarget, performAction, previewAction, type ActionTarget } from '../rules/actions';
 import {
   activeUnit,
-  attackPreview,
-  canAttack,
-  canUseSecondWind,
-  createCombat,
-  dash,
-  disengage,
-  endTurn,
+  advanceTurn,
+  areHostile,
+  armorClassOf,
   getUnit,
-  isAlive,
+  incapacitated,
+  isDown,
+  isUp,
   moveUnit,
+  onBoard,
   opportunityThreats,
-  performAttack,
   reachableFor,
   unitAt,
-  useSecondWind,
-  weaponCanReach,
   weaponFor,
-  type AttackOutcome,
+  type ActionOutcome,
   type CombatState,
+  type HitResult,
   type MoveEvent,
+  type TurnEvent,
   type Unit,
 } from '../rules/combat';
-import { defaultRng, seededRng, type Rng } from '../rules/dice';
-import { pathTo, posKey, type Pos, type ReachNode } from '../rules/grid';
-import { ActionBar } from '../ui/ActionBar';
-import { CharacterPanel } from '../ui/CharacterPanel';
-import { CombatLog } from '../ui/CombatLog';
-import { InitiativeBar } from '../ui/InitiativeBar';
-import { drawPanel } from '../ui/Panel';
-import { Tooltip, type TooltipLine } from '../ui/Tooltip';
-import { fs, setFontScale, textStyle, titleStyle, THEME } from '../ui/theme';
+import type { Rng } from '../rules/dice';
+import { pathTo, posKey, samePos, type Pos, type ReachNode } from '../rules/grid';
+import type { BattleHud } from '../ui/hud';
+import { CONDITION_LABELS } from '../ui/hud';
+import { hideTip, showTip, type TipLine } from '../ui/tooltip';
 import { FLOOR_VARIANTS } from './BootScene';
-import type { Layout } from './layout';
-import { session } from './session';
 
-const STEP_MS = 120;
+const STEP_MS = 110;
+
+/** Ce que l'application confie à la scène de combat. */
+export interface BattleBridge {
+  state: CombatState;
+  rng: Rng;
+  hud: BattleHud;
+  transpose: boolean;
+  /** Appelé quand le combat est terminé (victoire ou défaite). */
+  onEnd(): void;
+}
 
 interface UnitView {
   container: Phaser.GameObjects.Container;
   token: Phaser.GameObjects.Image;
   shadow: Phaser.GameObjects.Image;
+  ring: Phaser.GameObjects.Graphics;
   hpBar: Phaser.GameObjects.Graphics;
+  badge: Phaser.GameObjects.Text;
+  baseScale: number;
 }
 
-/** Petit hachage déterministe pour varier le décor case par case. */
+const COND_ICON: Partial<Record<string, string>> = {
+  asleep: 'z', paralyzed: '⛓', blessed: '✠', hidden: '◐', slowed: '❄', guided: '✷', turned: '✝',
+  shocked: 'ϟ', dodging: '◈', shielded: '⬡', blurred: '≋', prone: '⤓', frightened: '!', immobile: '⊘', spiritGuardians: '❂',
+};
+
 const hash = (x: number, y: number) => Math.abs((x * 73856093) ^ (y * 19349663)) % 1000;
 
 export class BattleScene extends Phaser.Scene {
-  private L!: Layout;
-  /** Taille d'une case et d'un jeton à l'écran, échelle par rapport à la case de référence (52). */
+  private B!: BattleBridge;
   private cell = 52;
-  private token = 46;
   private k = 1;
-  private gridX = 0;
-  private gridY = 0;
-  /** Au doigt : case touchée une première fois (aperçu), qu'un second toucher confirme. */
-  private pendingTap: string | null = null;
-  private state!: CombatState;
-  private rng: Rng = defaultRng;
   private views = new Map<string, UnitView>();
   private highlight!: Phaser.GameObjects.Graphics;
+  private areaLayer!: Phaser.GameObjects.Graphics;
   private pathLayer!: Phaser.GameObjects.Graphics;
   private activeRing!: Phaser.GameObjects.Graphics;
   private hoverRing!: Phaser.GameObjects.Graphics;
-  private tooltip!: Tooltip;
-  private log!: CombatLog;
-  private actionBar!: ActionBar;
-  private initiativeBar!: InitiativeBar;
-  private heroPanel!: CharacterPanel;
-  private turnText!: Phaser.GameObjects.Text;
-  /** Vrai pendant une animation ou le tour des ennemis : le joueur ne peut rien faire. */
-  private busy = false;
-  private reach: Map<string, ReachNode> = new Map();
-  private lastTurnKey = '';
+  private busy = true;
+  private selected: string | null = null;
+  private inspect: string | null = null;
+  private pendingTap: string | null = null;
+  private reach = new Map<string, ReachNode>();
 
   constructor() {
     super('battle');
   }
 
+  private get state(): CombatState {
+    return this.B.state;
+  }
+
   create(): void {
-    this.L = this.registry.get('layout') as Layout;
-    setFontScale(this.L.fontScale);
-    this.cell = this.L.cell;
+    this.B = this.registry.get('bridge') as BattleBridge;
+    this.cell = this.scale.width / this.cols;
     this.k = this.cell / 52;
-    this.token = Math.round(this.cell * 0.88);
-    this.gridX = this.L.gridX;
-    this.gridY = this.L.gridY;
-    this.pendingTap = null;
-    // On reprend la partie en cours si le jeu a été recréé (rotation du téléphone).
-    if (session.state && session.state.status === 'ongoing' && session.rng) {
-      this.state = session.state;
-      this.rng = session.rng;
-    } else {
-      const seed = new URLSearchParams(window.location.search).get('graine');
-      this.rng = seed ? seededRng(Number(seed)) : defaultRng;
-      this.state = createCombat(PROTOTYPE_ENCOUNTER, this.rng);
-      session.state = this.state;
-      session.rng = this.rng;
-    }
-    // Débogage : l'état du combat est consultable dans la console en mode développement.
-    if (import.meta.env.DEV) (window as unknown as { combat: CombatState }).combat = this.state;
     this.views.clear();
-    this.busy = false;
-    this.lastTurnKey = '';
-    this.cameras.main.setBackgroundColor(THEME.background);
-
-    const T = this.L.title;
-    if (T) this.add.text(T.x, T.y, 'Les Lames de la Marche', titleStyle(T.size));
-    if (T?.subtitle) this.add.text(T.x + 2, T.y + 38, PROTOTYPE_ENCOUNTER.title, textStyle(18, THEME.textDim, { fontStyle: 'italic' }));
-
+    this.busy = true;
+    this.selected = null;
+    this.pendingTap = null;
+    this.cameras.main.setBackgroundColor('#0f0c0a');
     this.drawMap();
+    this.areaLayer = this.add.graphics().setDepth(3);
     this.highlight = this.add.graphics().setDepth(3);
     this.pathLayer = this.add.graphics().setDepth(4);
     this.activeRing = this.add.graphics().setDepth(5);
     this.hoverRing = this.add.graphics().setDepth(5);
-    this.tweens.add({ targets: this.activeRing, alpha: 0.4, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
-    for (const unit of this.state.units) this.createUnitView(unit);
+    this.tweens.add({ targets: this.activeRing, alpha: 0.45, duration: 800, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    for (const unit of this.state.units) if (onBoard(unit)) this.createUnitView(unit);
     this.drawAtmosphere();
-
-    const I = this.L.initiative;
-    this.initiativeBar = new InitiativeBar(this, I.rightX, I.y, I.size);
-    const H = this.L.hero;
-    this.heroPanel = new CharacterPanel(this, H.x, H.y, H.w, H.h, this.hero(), H.compact);
-    const TT = this.L.turnText;
-    this.turnText = this.add.text(TT.x, TT.y, '', titleStyle(TT.size)).setOrigin(TT.originX, 0.5);
-    const G = this.L.log;
-    this.log = new CombatLog(this, G.x, G.y, G.w, G.h);
-    this.tooltip = new Tooltip(this);
-    this.buildActionBar();
 
     this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
       if (!p.wasTouch) this.onHover(p);
     });
-    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => this.onClick(p));
+    this.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (p.rightButtonDown()) {
+        this.select(null);
+        return;
+      }
+      void this.onClick(p);
+    });
+    this.input.mouse?.disableContextMenu();
     const kb = this.input.keyboard;
-    kb?.on('keydown-SPACE', () => this.onEndTurn());
-    kb?.on('keydown-ENTER', () => this.onEndTurn());
-    kb?.on('keydown-TWO', () => this.onDash());
-    kb?.on('keydown-THREE', () => this.onDisengage());
-    kb?.on('keydown-FOUR', () => this.onSecondWind());
+    kb?.on('keydown-ESC', () => this.select(null));
+    kb?.on('keydown-SPACE', () => void this.endTurn());
 
+    // Débogage : l'état est consultable dans la console en développement.
+    if (import.meta.env.DEV) (window as unknown as { combat: CombatState }).combat = this.state;
+
+    this.cameras.main.fadeIn(400, 0, 0, 0);
     this.refresh();
-    this.cameras.main.fadeIn(500, 0, 0, 0);
+    this.time.delayedCall(350, () => void this.resume());
+  }
+
+  // ================================================================ API pour l'interface
+
+  /** Choix d'une action dans la barre (null : annuler). */
+  select(id: string | null): void {
+    if (this.busy) return;
+    this.selected = id;
+    this.pendingTap = null;
+    hideTip();
+    if (id) {
+      const d = ACTIONS[id];
+      const hero = activeUnit(this.state);
+      if (d.target === 'none' || d.target === 'self') {
+        this.selected = null;
+        void this.act(async () => {
+          const out = performAction(this.state, hero.id, id, {}, this.B.rng);
+          if (out) await this.playOutcome(out);
+        });
+        return;
+      }
+      this.B.hud.hint(this.hintFor(id));
+    } else this.B.hud.hint(null);
+    this.refresh();
+  }
+
+  inspectUnit(id: string | null): void {
+    this.inspect = this.inspect === id ? null : id;
+    this.refresh();
+  }
+
+  async endTurn(): Promise<void> {
+    if (this.busy || !this.isPlayerTurn()) return;
+    this.selected = null;
+    this.B.hud.hint(null);
+    hideTip();
     this.busy = true;
-    this.time.delayedCall(400, () => void this.beginCombat());
+    await this.advance();
+    await this.resume();
   }
 
-  /** Si les ennemis ont gagné l'initiative, ils jouent avant la main du joueur. */
-  private async beginCombat(): Promise<void> {
-    this.startTurn();
-    await this.runEnemyTurns();
+  /** L'IA joue le tour du héros actif. */
+  async autoTurn(): Promise<void> {
+    if (this.busy || !this.isPlayerTurn()) return;
+    this.selected = null;
+    this.B.hud.hint(null);
+    this.busy = true;
+    await this.playAiTurn(activeUnit(this.state));
+    if (this.state.status === 'ongoing') await this.advance();
+    await this.resume();
+  }
+
+  // ================================================================ boucle des tours
+
+  private isPlayerTurn(): boolean {
+    return this.state.status === 'ongoing' && activeUnit(this.state).faction === 'heroes' && activeUnit(this.state).ai === 'hero';
+  }
+
+  /** Fait jouer les ennemis jusqu'au prochain tour d'un héros. */
+  private async resume(): Promise<void> {
+    this.busy = true;
+    if (this.state.round === 0) await this.advance();
+    let guard = 0;
+    while (this.state.status === 'ongoing' && !this.isPlayerTurn() && guard++ < 200) {
+      await this.playAiTurn(activeUnit(this.state));
+      if (this.state.status !== 'ongoing') break;
+      await this.advance();
+    }
+    if (this.state.status !== 'ongoing') {
+      this.finish();
+      return;
+    }
     this.busy = false;
+    this.selected = null;
     this.refresh();
-    this.checkEnd();
-    this.startTurn();
   }
 
-  // ================================================================ décor
+  private async advance(): Promise<void> {
+    const before = this.state.round;
+    const events = advanceTurn(this.state, this.B.rng);
+    this.refresh();
+    await this.playTurnEvents(events);
+    if (this.state.status !== 'ongoing') return;
+    const u = activeUnit(this.state);
+    if (this.state.round !== before && this.state.round > 1) this.B.hud.banner(`Round ${this.state.round}`);
+    else if (u.faction === 'heroes') this.B.hud.banner(`Au tour de ${u.name}`);
+    if (u.faction === 'heroes') await this.wait(250);
+  }
 
-  /** Colonnes et lignes du plateau à l'écran (inversées quand le plateau est pivoté). */
+  private async playAiTurn(unit: Unit): Promise<void> {
+    this.refresh();
+    await this.wait(unit.faction === 'heroes' ? 200 : 320);
+    for (let i = 0; i < 16 && this.state.status === 'ongoing'; i++) {
+      const step = nextAiStep(this.state, unit);
+      if (!step) break;
+      if (step.type === 'move') {
+        const events = moveUnit(this.state, unit.id, step.to, this.B.rng);
+        if (!events) break;
+        await this.playMoveEvents(unit, events);
+      } else if (step.type === 'action') {
+        const out = performAction(this.state, unit.id, step.actionId, step.target, this.B.rng);
+        if (!out) break;
+        await this.playOutcome(out);
+      } else {
+        if (!applyAiStep(this.state, unit, step, this.B.rng)) break;
+        this.floatingText(this.cellCenter(unit.pos), 'Agressif !', '#f0a070', 18);
+        await this.wait(250);
+      }
+      this.refresh();
+    }
+  }
+
+  private finish(): void {
+    this.busy = true;
+    this.refresh();
+    const victory = this.state.status === 'victory';
+    this.B.hud.banner(victory ? 'Victoire !' : 'Défaite…', !victory);
+    if (victory) this.burst({ x: this.scale.width / 2, y: this.scale.height / 2 }, 0xf0cf72, 50);
+    this.time.delayedCall(1300, () => this.B.onEnd());
+  }
+
+  /** Exécute une action du joueur en bloquant l'interface pendant l'animation. */
+  private async act(fn: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    this.highlight.clear();
+    this.pathLayer.clear();
+    this.areaLayer.clear();
+    this.B.hud.hint(null);
+    this.refresh();
+    await fn();
+    if (this.state.status !== 'ongoing') {
+      this.finish();
+      return;
+    }
+    // Un héros tombé pendant son propre tour (attaque d'opportunité) : on passe.
+    if (!isUp(activeUnit(this.state)) || incapacitated(activeUnit(this.state))) {
+      await this.advance();
+      await this.resume();
+      return;
+    }
+    this.busy = false;
+    if (this.selected && !canUse(this.state, activeUnit(this.state), this.selected).ok) this.selected = null;
+    if (this.selected) this.B.hud.hint(this.hintFor(this.selected));
+    this.refresh();
+  }
+
+  // ================================================================ géométrie
+
   private get cols(): number {
-    return this.L.transpose ? this.state.map.height : this.state.map.width;
+    return this.B.transpose ? this.state.map.height : this.state.map.width;
   }
 
   private get rows(): number {
-    return this.L.transpose ? this.state.map.width : this.state.map.height;
+    return this.B.transpose ? this.state.map.width : this.state.map.height;
   }
 
-  private get gridW(): number {
-    return this.cols * this.cell;
-  }
-
-  private get gridH(): number {
-    return this.rows * this.cell;
-  }
-
-  /** Case de la carte ↔ case de l'écran (le pivot est une symétrie : la même formule marche dans les deux sens). */
   private swap(p: Pos): Pos {
-    return this.L.transpose ? { x: p.y, y: p.x } : p;
+    return this.B.transpose ? { x: p.y, y: p.x } : p;
   }
 
-  /** Coin haut gauche, à l'écran, d'une case de la carte. */
   private cellOrigin(p: Pos): { x: number; y: number } {
     const s = this.swap(p);
-    return { x: this.gridX + s.x * this.cell, y: this.gridY + s.y * this.cell };
+    return { x: s.x * this.cell, y: s.y * this.cell };
   }
 
   private cellCenter(p: Pos): { x: number; y: number } {
@@ -197,17 +296,24 @@ export class BattleScene extends Phaser.Scene {
   }
 
   private pointerToCell(p: Phaser.Input.Pointer): Pos | null {
-    const sx = Math.floor((p.worldX - this.gridX) / this.cell);
-    const sy = Math.floor((p.worldY - this.gridY) / this.cell);
+    const sx = Math.floor(p.worldX / this.cell);
+    const sy = Math.floor(p.worldY / this.cell);
     if (sx < 0 || sy < 0 || sx >= this.cols || sy >= this.rows) return null;
     return this.swap({ x: sx, y: sy });
   }
+
+  /** Position à l'écran (CSS) d'un point du plateau, pour les infobulles HTML. */
+  private screenPoint(x: number, y: number): { x: number; y: number } {
+    const r = this.game.canvas.getBoundingClientRect();
+    return { x: r.left + (x / this.scale.width) * r.width, y: r.top + (y / this.scale.height) * r.height };
+  }
+
+  // ================================================================ décor
 
   private drawMap(): void {
     const { map } = this.state;
     const C = this.cell;
     const k = this.k;
-    // Terrain de la case affichée en (sx, sy) à l'écran.
     const tile = (sx: number, sy: number) => {
       if (sx < 0 || sy < 0 || sx >= this.cols || sy >= this.rows) return 'wall';
       const p = this.swap({ x: sx, y: sy });
@@ -216,515 +322,387 @@ export class BattleScene extends Phaser.Scene {
     const shadows = this.add.graphics().setDepth(1);
     for (let sy = 0; sy < this.rows; sy++) {
       for (let sx = 0; sx < this.cols; sx++) {
-        const px = this.gridX + sx * C;
-        const py = this.gridY + sy * C;
+        const px = sx * C;
+        const py = sy * C;
         const t = tile(sx, sy);
         const m = this.swap({ x: sx, y: sy });
         if (t === 'wall') {
-          this.add.image(px, py, 'wall').setOrigin(0).setDisplaySize(C, C).setDepth(2);
-          // Face avant du mur, visible quand il y a du sol en dessous.
-          if (sy + 1 < this.rows && tile(sx, sy + 1) !== 'wall') {
-            this.add.image(px, py + C - 12 * k, 'wall-face').setOrigin(0).setDisplaySize(C, 12 * k).setDepth(2);
-          }
+          this.add.image(px, py, 'wall').setOrigin(0).setDisplaySize(C + 0.5, C + 0.5).setDepth(2);
+          if (sy + 1 < this.rows && tile(sx, sy + 1) !== 'wall') this.add.image(px, py + C - 12 * k, 'wall-face').setOrigin(0).setDisplaySize(C + 0.5, 12 * k).setDepth(2);
           continue;
         }
-        this.add.image(px, py, `floor-${hash(m.x, m.y) % FLOOR_VARIANTS}`).setOrigin(0).setDisplaySize(C, C);
+        this.add.image(px, py, `floor-${hash(m.x, m.y) % FLOOR_VARIANTS}`).setOrigin(0).setDisplaySize(C + 0.5, C + 0.5);
         if (t === 'difficult') this.add.image(px, py, 'brambles').setOrigin(0).setDisplaySize(C, C).setDepth(1);
         if (t === 'low') this.add.image(px, py, hash(m.y, m.x) % 3 === 0 ? 'rocks' : 'crate').setOrigin(0).setDisplaySize(C, C).setDepth(2);
-        // Ombres portées des murs (lumière venant du haut à gauche de l'écran).
         const band = 4 * k;
-        if (tile(sx, sy - 1) === 'wall') {
-          for (let i = 0; i < 4; i++) shadows.fillStyle(0x000000, 0.28 - i * 0.06).fillRect(px, py + i * band, C, band);
-        }
-        if (tile(sx - 1, sy) === 'wall') {
-          for (let i = 0; i < 3; i++) shadows.fillStyle(0x000000, 0.22 - i * 0.06).fillRect(px + i * band, py, band, C);
-        }
+        if (tile(sx, sy - 1) === 'wall') for (let i = 0; i < 4; i++) shadows.fillStyle(0x000000, 0.28 - i * 0.06).fillRect(px, py + i * band, C, band);
+        if (tile(sx - 1, sy) === 'wall') for (let i = 0; i < 3; i++) shadows.fillStyle(0x000000, 0.22 - i * 0.06).fillRect(px + i * band, py, band, C);
       }
     }
-    // Cadre de la carte.
-    const frame = this.add.graphics().setDepth(2);
-    frame.lineStyle(3, 0x5a4630).strokeRect(this.gridX - 2, this.gridY - 2, this.gridW + 4, this.gridH + 4);
+    // Quadrillage discret pour lire les distances.
+    const grid = this.add.graphics().setDepth(1);
+    grid.lineStyle(1, 0x000000, 0.18);
+    for (let x = 1; x < this.cols; x++) grid.lineBetween(x * C, 0, x * C, this.rows * C);
+    for (let y = 1; y < this.rows; y++) grid.lineBetween(0, y * C, this.cols * C, y * C);
   }
 
-  /** Pénombre, torches, braises et vignettage. */
   private drawAtmosphere(): void {
-    const w = this.gridW;
-    const h = this.gridH;
-    this.add.rectangle(this.gridX, this.gridY, w, h, 0x0a0614, 0.32).setOrigin(0).setDepth(20);
-    const clip = this.make.graphics({}, false).fillRect(this.gridX, this.gridY, w, h).createGeometryMask();
-    for (const t of PROTOTYPE_ENCOUNTER.torches) {
+    const w = this.scale.width;
+    const h = this.scale.height;
+    this.add.rectangle(0, 0, w, h, 0x0a0614, 0.3).setOrigin(0).setDepth(20);
+    for (const t of this.state.torches) {
       const c = this.cellCenter(t);
-      const light = this.add.image(c.x, c.y, 'light').setDisplaySize(360 * this.k, 360 * this.k).setBlendMode(Phaser.BlendModes.ADD).setDepth(21).setMask(clip);
-      this.tweens.add({
-        targets: light,
-        alpha: { from: 0.75, to: 1 },
-        scale: light.scale * 1.06,
-        duration: 140 + Math.random() * 160,
-        yoyo: true,
-        repeat: -1,
-        ease: 'Sine.easeInOut',
-      });
+      const light = this.add.image(c.x, c.y, 'light').setDisplaySize(360 * this.k, 360 * this.k).setBlendMode(Phaser.BlendModes.ADD).setDepth(21);
+      this.tweens.add({ targets: light, alpha: { from: 0.75, to: 1 }, scale: light.scale * 1.06, duration: 140 + Math.random() * 160, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
       this.add.image(c.x, c.y + 2, 'torch').setScale(this.k).setDepth(22);
-      this.add.particles(c.x, c.y - 6, 'ember', {
-        speedY: { min: -40, max: -15 },
-        speedX: { min: -10, max: 10 },
-        lifespan: 1400,
-        scale: { start: 0.9, end: 0 },
-        alpha: { start: 0.9, end: 0 },
-        frequency: 260,
-        blendMode: 'ADD',
+      this.add.particles(c.x, c.y - 6 * this.k, 'ember', {
+        speedY: { min: -40 * this.k, max: -15 * this.k }, speedX: { min: -10, max: 10 }, lifespan: 1400,
+        scale: { start: 0.9 * this.k, end: 0 }, alpha: { start: 0.9, end: 0 }, frequency: 260, blendMode: 'ADD',
       }).setDepth(22);
     }
-    // Vignettage sur les bords de la carte.
-    if (this.textures.exists('vignette')) this.textures.remove('vignette');
-    const vignette = this.textures.createCanvas('vignette', w, h)!;
-    if (vignette instanceof Phaser.Textures.CanvasTexture) {
-      const ctx = vignette.getContext();
-      ctx.clearRect(0, 0, w, h);
-      const grad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.62);
+    const key = `vignette-${w}x${h}`;
+    if (!this.textures.exists(key)) {
+      const tex = this.textures.createCanvas(key, w, h)!;
+      const ctx = tex.getContext();
+      const grad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.65);
       grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.6)');
+      grad.addColorStop(1, 'rgba(0,0,0,0.55)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
-      vignette.refresh();
+      tex.refresh();
     }
-    this.add.image(this.gridX, this.gridY, 'vignette').setOrigin(0).setDepth(23);
+    this.add.image(0, 0, key).setOrigin(0).setDepth(23);
   }
+
+  // ================================================================ unités
 
   private createUnitView(unit: Unit): void {
     const { x, y } = this.cellCenter(unit.pos);
     const k = this.k;
+    const size = this.cell * (unit.boss ? 0.98 : 0.86);
     const shadow = this.add.image(0, 16 * k, 'shadow').setDisplaySize(50 * k, 20 * k);
-    const token = this.add.image(0, -2 * k, unit.token).setDisplaySize(this.token, this.token);
+    const ring = this.add.graphics();
+    const token = this.add.image(0, -2 * k, unit.token).setDisplaySize(size, size);
     const hpBar = this.add.graphics();
-    const container = this.add.container(x, y, [shadow, token, hpBar]).setDepth(10 + y / 1000);
-    this.views.set(unit.id, { container, token, shadow, hpBar });
-    // Respiration légère.
-    this.tweens.add({
-      targets: token,
-      scaleX: token.scaleX * 1.03,
-      scaleY: token.scaleY * 1.03,
-      duration: 1400 + Math.random() * 400,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
-    this.drawHpBar(unit);
+    const badge = this.add.text(18 * k, -24 * k, '', { fontFamily: 'Cinzel, serif', fontSize: `${Math.round(13 * k)}px`, color: '#ffffff', stroke: '#000', strokeThickness: Math.max(2, 3 * k) }).setOrigin(0.5);
+    const container = this.add.container(x, y, [shadow, ring, token, hpBar, badge]).setDepth(10 + y / 10000);
+    const view: UnitView = { container, token, shadow, ring, hpBar, badge, baseScale: token.scaleX };
+    this.views.set(unit.id, view);
+    this.tweens.add({ targets: token, scaleX: token.scaleX * 1.03, scaleY: token.scaleY * 1.03, duration: 1400 + Math.random() * 400, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    this.drawUnit(unit);
   }
 
-  private drawHpBar(unit: Unit): void {
+  private drawUnit(unit: Unit): void {
     const view = this.views.get(unit.id);
     if (!view) return;
+    const k = this.k;
     const g = view.hpBar;
     g.clear();
-    if (!isAlive(unit)) return;
-    const k = this.k;
+    view.ring.clear();
+    if (!onBoard(unit)) return;
     const w = 40 * k;
-    const ratio = unit.hp / unit.maxHp;
-    g.fillStyle(0x000000, 0.8).fillRoundedRect(-w / 2 - 1, 22 * k, w + 2, 7 * k, 2);
+    const ratio = Math.max(0, unit.hp) / unit.maxHp;
+    g.fillStyle(0x000000, 0.85).fillRoundedRect(-w / 2 - 1, 22 * k, w + 2, 7 * k, 2);
     g.fillStyle(unit.faction === 'heroes' ? 0x5fc04a : 0xd8483a).fillRoundedRect(-w / 2, 23 * k, w * ratio, 5 * k, 2);
+    if (unit.tempHp > 0) g.fillStyle(0x6aaeff).fillRoundedRect(-w / 2, 23 * k, w * Math.min(1, unit.tempHp / unit.maxHp), 2 * k, 1);
+    view.ring.lineStyle(2 * k, unit.faction === 'heroes' ? 0xe8c66a : 0xc0402a, 0.7).strokeCircle(0, -2 * k, this.cell * 0.45);
+    const icons = unit.conditions.map((c) => COND_ICON[c.id]).filter(Boolean).slice(0, 3).join('');
+    view.badge.setText(isDown(unit) ? (unit.stable ? '✚' : '☠') : icons);
+    view.badge.setColor(isDown(unit) ? '#f08070' : '#fff0c0');
+    const down = isDown(unit);
+    view.token.setAlpha(down ? 0.55 : hasHidden(unit) ? 0.6 : 1);
+    view.token.setAngle(down ? 80 : 0);
+    if (down) view.token.setTint(0x8a8078);
+    else view.token.clearTint();
   }
 
-  // ================================================================ interface
+  // ================================================================ rafraîchissement
 
-  private hero(): Unit {
-    return this.state.units.find((u) => u.faction === 'heroes')!;
-  }
-
-  private isPlayerTurn(): boolean {
-    return this.state.status === 'ongoing' && activeUnit(this.state).faction === 'heroes';
+  private refresh(): void {
+    const state = this.state;
+    for (const u of state.units) {
+      const view = this.views.get(u.id);
+      if (!view) continue;
+      if (u.dead && view.container.visible && !this.busy) view.container.setVisible(false);
+      this.drawUnit(u);
+    }
+    this.activeRing.clear();
+    if (state.status === 'ongoing') {
+      const active = activeUnit(state);
+      const c = this.cellCenter(active.pos);
+      this.activeRing.lineStyle(3 * this.k, active.faction === 'heroes' ? 0xf0cf72 : 0xe05040).strokeCircle(c.x, c.y - 2 * this.k, this.cell * 0.5);
+    }
+    this.reach = this.canPlay() ? reachableFor(state, activeUnit(state)) : new Map();
+    this.drawHighlights();
+    const inspect = this.inspect ? state.units.find((u) => u.id === this.inspect) ?? null : null;
+    this.B.hud.render(state, { selected: this.selected, inspect, playerTurn: this.isPlayerTurn(), busy: this.busy });
   }
 
   private canPlay(): boolean {
     return this.isPlayerTurn() && !this.busy;
   }
 
-  private buildActionBar(): void {
-    const hero = this.hero();
-    const w = hero.weapons[0];
-    const dmg = estimateDamage(hero, w);
-    const A = this.L.actionBar;
-    const touch = this.L.kind !== 'wide';
-    this.actionBar = new ActionBar(
-      this,
-      A.x,
-      A.y,
-      A.w,
-      A.h,
-      A.slot,
-      A.resources,
-      [
-        {
-          id: 'attack', icon: 'icon-attack', label: 'Attaque', hotkey: touch ? '' : '1', cost: 'action',
-          onClick: () => this.flashHint(touch ? 'Touchez un ennemi pour l’attaquer.' : 'Cliquez sur un ennemi pour l’attaquer.'),
-          tooltip: [`${w.name}`, `${dmg.min}–${dmg.max} dégâts ${w.damageType}`, 'Cliquez sur un ennemi.'],
-        },
-        {
-          id: 'dash', icon: 'icon-dash', label: 'Foncer', hotkey: touch ? '' : '2', cost: 'action',
-          onClick: () => this.onDash(),
-          tooltip: ['Foncer', `Action : +${hero.speed} cases de déplacement ce tour-ci.`],
-        },
-        {
-          id: 'disengage', icon: 'icon-disengage', label: 'Se désengager', hotkey: touch ? '' : '3', cost: 'action',
-          onClick: () => this.onDisengage(),
-          tooltip: ['Se désengager', 'Action : vos déplacements ne provoquent pas', 'd’attaque d’opportunité ce tour-ci.'],
-        },
-        {
-          id: 'secondWind', icon: 'icon-secondwind', label: 'Second souffle', hotkey: touch ? '' : '4', cost: 'bonus',
-          onClick: () => this.onSecondWind(),
-          tooltip: ['Second souffle', `Action bonus : récupère 1d10 + ${hero.level} PV.`, 'Une fois par combat.'],
-        },
-        {
-          id: 'endTurn', icon: 'icon-endturn', label: 'Fin du tour', hotkey: touch ? '' : '␣', cost: 'none',
-          onClick: () => this.onEndTurn(),
-          tooltip: ['Fin du tour (Espace)'],
-        },
-      ],
-      (lines, x, y) => (lines ? this.tooltip.show(x, y, lines.map((t, i) => ({ text: t, bold: i === 0, color: i === 0 ? THEME.gold : undefined }))) : this.tooltip.hide()),
-    );
-  }
-
-  /** Met à jour tout l'affichage à partir de l'état des règles. */
-  private refresh(): void {
-    const hero = this.hero();
-    this.heroPanel.update(hero);
-    const active = activeUnit(this.state);
-    this.turnText.setText(
-      this.state.status !== 'ongoing'
-        ? ''
-        : `Round ${this.state.round} · ${this.isPlayerTurn() ? 'à vous de jouer' : `tour de ${active.name}`}`,
-    );
-    // Le texte ne doit pas passer sous les portraits d'initiative.
-    if (this.L.turnText.originX === 0) {
-      const I = this.L.initiative;
-      const room = I.rightX - this.state.order.length * I.size * 1.25 - this.L.turnText.x - 8;
-      this.turnText.setScale(Math.min(1, room / Math.max(1, this.turnText.width)));
-    }
-    this.log.update(this.state.log);
-    this.initiativeBar.update(this.state);
-    for (const unit of this.state.units) this.drawHpBar(unit);
-
-    const play = this.canPlay();
-    this.actionBar.setEnabled('attack', play && hero.hasAction);
-    this.actionBar.setEnabled('dash', play && hero.hasAction);
-    this.actionBar.setEnabled('disengage', play && hero.hasAction && !hero.disengaged);
-    this.actionBar.setEnabled('secondWind', play && canUseSecondWind(this.state, hero) && hero.hp < hero.maxHp);
-    this.actionBar.setEnabled('endTurn', play);
-    this.actionBar.setResources(hero.hasAction, hero.hasBonusAction, hero.movementLeft, hero.speed, this.isPlayerTurn());
-
-    this.activeRing.clear();
-    if (this.state.status === 'ongoing' && isAlive(active)) {
-      const c = this.cellCenter(active.pos);
-      const color = active.faction === 'heroes' ? 0xf0cf72 : 0xe0503c;
-      this.activeRing.lineStyle(3, color, 1).strokeCircle(c.x, c.y - 2, this.token / 2 + 5);
-      this.activeRing.lineStyle(8, color, 0.25).strokeCircle(c.x, c.y - 2, this.token / 2 + 8);
-    }
-    this.drawHighlights();
-  }
-
   private drawHighlights(): void {
-    this.highlight.clear();
+    const g = this.highlight;
+    g.clear();
+    this.areaLayer.clear();
     this.pathLayer.clear();
-    this.reach = new Map();
     if (!this.canPlay()) return;
     const hero = activeUnit(this.state);
-    this.reach = reachableFor(this.state, hero);
-    for (const node of this.reach.values()) {
-      if (node.cost === 0 || !node.canStop) continue;
-      const { x: px, y: py } = this.cellOrigin(node.pos);
-      const C = this.cell;
-      this.highlight.fillStyle(THEME.reachable, 0.16).fillRoundedRect(px + 3, py + 3, C - 6, C - 6, 6);
-      this.highlight.lineStyle(1, THEME.reachable, 0.35).strokeRoundedRect(px + 3, py + 3, C - 6, C - 6, 6);
+    const C = this.cell;
+    const d = this.selected ? ACTIONS[this.selected] : null;
+    const weaponMode = !d || d.special === 'attack' || d.special === 'maneuver' || d.special === 'warPriest';
+    if (weaponMode && hero.movementLeft > 0) {
+      for (const node of this.reach.values()) {
+        if (!node.canStop || node.cost === 0) continue;
+        const o = this.cellOrigin(node.pos);
+        g.fillStyle(0x6aaeff, 0.13).fillRect(o.x + 1, o.y + 1, C - 2, C - 2);
+        g.lineStyle(1, 0x6aaeff, 0.32).strokeRect(o.x + 1.5, o.y + 1.5, C - 3, C - 3);
+      }
     }
-    if (hero.hasAction) {
-      for (const enemy of this.state.units) {
-        if (!canAttack(this.state, hero, enemy)) continue;
-        const c = this.cellCenter(enemy.pos);
-        this.highlight.lineStyle(3, THEME.danger, 0.9).strokeCircle(c.x, c.y - 2, this.token / 2 + 5);
+    if (d && d.target === 'point') {
+      // Portée du sort.
+      for (let y = 0; y < this.state.map.height; y++) {
+        for (let x = 0; x < this.state.map.width; x++) {
+          if (!isValidTarget(this.state, hero, d.id, { pos: { x, y } })) continue;
+          const o = this.cellOrigin({ x, y });
+          g.fillStyle(0xc48aff, 0.08).fillRect(o.x, o.y, C, C);
+        }
+      }
+    }
+    // Cibles possibles.
+    const actionId = d?.id ?? 'attack';
+    const ad = ACTIONS[actionId];
+    if (ad.target === 'enemy' || ad.target === 'ally') {
+      if (!d && !canUse(this.state, hero, 'attack').ok) return;
+      for (const u of this.state.units) {
+        if (!onBoard(u) || !isValidTarget(this.state, hero, actionId, { unitId: u.id })) continue;
+        const c = this.cellCenter(u.pos);
+        const color = areHostile(hero, u) ? 0xff5a40 : 0x7ed36a;
+        g.lineStyle(3 * this.k, color, 0.9).strokeCircle(c.x, c.y - 2 * this.k, C * 0.47);
       }
     }
   }
 
-  private drawPath(path: Pos[], danger: boolean): void {
-    this.pathLayer.clear();
-    const hero = activeUnit(this.state);
-    const color = danger ? THEME.danger : THEME.path;
-    const points = [hero.pos, ...path].map((p) => this.cellCenter(p));
-    this.pathLayer.lineStyle(3, color, 0.5);
-    this.pathLayer.beginPath();
-    this.pathLayer.moveTo(points[0].x, points[0].y);
-    for (const pt of points.slice(1)) this.pathLayer.lineTo(pt.x, pt.y);
-    this.pathLayer.strokePath();
-    for (const pt of points.slice(1, -1)) this.pathLayer.fillStyle(color, 0.9).fillCircle(pt.x, pt.y, 4 * this.k);
-    const last = points[points.length - 1];
-    this.pathLayer.lineStyle(3, color, 1).strokeCircle(last.x, last.y, 12 * this.k);
-    this.pathLayer.fillStyle(color, 0.3).fillCircle(last.x, last.y, 12 * this.k);
+  private hintFor(id: string): string {
+    const d = ACTIONS[id];
+    const touch = !this.sys.game.device.os.desktop;
+    const verb = touch ? 'Touchez' : 'Cliquez sur';
+    if (d.target === 'point') return `${d.name} : ${verb.toLowerCase() === 'touchez' ? 'touchez' : 'cliquez sur'} une case cible. ${touch ? '' : 'Clic droit : annuler.'}`;
+    if (d.target === 'ally') return `${d.name} : ${touch ? 'touchez' : 'cliquez sur'} un allié.`;
+    return `${d.name} : ${touch ? 'touchez' : 'cliquez sur'} une cible.`;
   }
 
-  private flashHint(text: string): void {
-    const t = this.add
-      .text(this.gridX + this.gridW / 2, this.gridY + this.gridH - fs(30), text, textStyle(18, THEME.gold, { stroke: '#000', strokeThickness: 4 }))
-      .setOrigin(0.5)
-      .setDepth(900);
-    this.tweens.add({ targets: t, alpha: 0, delay: 1300, duration: 500, onComplete: () => t.destroy() });
-  }
-
-  /** Bannière au début de chaque tour. */
-  private startTurn(): void {
-    if (this.state.status !== 'ongoing') return;
-    const key = `${this.state.round}-${this.state.turnIndex}`;
-    if (key === this.lastTurnKey) return;
-    this.lastTurnKey = key;
-    const unit = activeUnit(this.state);
-    const mine = unit.faction === 'heroes';
-    const cx = this.gridX + this.gridW / 2;
-    const cy = this.gridY + this.gridH / 2;
-    const band = this.add.rectangle(cx, cy, this.gridW, fs(70), 0x000000, 0.55).setDepth(950).setAlpha(0);
-    const t = this.add
-      .text(cx, cy, mine ? 'À vous de jouer' : `Tour de ${unit.name}`, titleStyle(34, mine ? THEME.gold : THEME.red, { stroke: '#000', strokeThickness: 5 }))
-      .setOrigin(0.5)
-      .setDepth(951)
-      .setAlpha(0);
-    this.tweens.add({ targets: [band, t], alpha: 1, duration: 200, yoyo: true, hold: mine ? 600 : 350, onComplete: () => { band.destroy(); t.destroy(); } });
-  }
-
-  // ================================================================ survol et clic
-
-  /** Case d'où frapper `target` : sans attaque d'opportunité si possible, en tenaille si possible, au plus court. */
-  private approachCell(hero: Unit, target: Unit): { pos: Pos; threats: Unit[] } | null {
-    let best: { pos: Pos; threats: Unit[]; score: number } | null = null;
-    for (const node of this.reach.values()) {
-      if (!node.canStop) continue;
-      const weapon = hero.weapons.find((w) => weaponCanReach(this.state, w, node.pos, target.pos) && w.kind === 'melee');
-      if (!weapon) continue;
-      const threats = opportunityThreats(this.state, hero, pathTo(this.reach, node.pos) ?? []);
-      const flank = attackPreview(this.state, hero, weapon, target, node.pos).mode === 'advantage';
-      const score = -threats.length * 100 + (flank ? 10 : 0) - node.cost;
-      if (!best || score > best.score) best = { pos: node.pos, threats, score };
-    }
-    return best;
-  }
-
-  /** Infobulle : au doigt, au-dessus du point touché pour ne pas être cachée. */
-  private showTip(pointer: Phaser.Input.Pointer, lines: (TooltipLine | string)[]): void {
-    const touch = pointer.wasTouch;
-    if (touch && this.pendingTap && this.canPlay()) {
-      const actionable = lines.some((l) => typeof l !== 'string' && /^Clic|^Se déplacer/.test(l.text));
-      if (actionable) lines = [...lines, { text: 'Touchez à nouveau pour confirmer', color: THEME.blue, bold: true }];
-    }
-    const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-    const shown = lines.map((l) => (typeof l === 'string' || !touch ? l : { ...l, text: l.text.replace(/^Clic : (.*)$/, (_m, rest: string) => capitalize(rest)) }));
-    this.tooltip.show(pointer.x, pointer.y, shown, touch);
-  }
+  // ================================================================ survol et aperçus
 
   private onHover(pointer: Phaser.Input.Pointer): void {
     const cell = this.pointerToCell(pointer);
     this.hoverRing.clear();
     if (!cell) {
-      if (this.canPlay()) this.pathLayer.clear();
-      return this.tooltip.hide();
-    }
-    const target = unitAt(this.state, cell);
-    const hero = this.hero();
-
-    if (target && target.faction !== hero.faction) {
-      const c = this.cellCenter(target.pos);
-      this.hoverRing.lineStyle(2, 0xffffff, 0.8).strokeCircle(c.x, c.y - 2, this.token / 2 + 3);
-      const lines: TooltipLine[] = [
-        { text: target.name, color: THEME.red, bold: true },
-        { text: `PV ${target.hp}/${target.maxHp} · CA ${target.armorClass}`, color: THEME.textDim },
-      ];
-      if (this.canPlay()) {
-        this.pathLayer.clear();
-        let from = hero.pos;
-        let threats: Unit[] = [];
-        let reachable = canAttack(this.state, hero, target);
-        if (!reachable && hero.hasAction) {
-          const approach = this.approachCell(hero, target);
-          if (approach) {
-            from = approach.pos;
-            threats = approach.threats;
-            reachable = true;
-            this.drawPath(pathTo(this.reach, approach.pos) ?? [], threats.length > 0);
-          }
-        }
-        const weapon = weaponFor(this.state, hero, target, from) ?? hero.weapons[0];
-        const preview = attackPreview(this.state, hero, weapon, target, from);
-        const chance = Math.round(hitChance(hero, weapon, target, preview.mode) * 100);
-        const dmg = estimateDamage(hero, weapon);
-        lines.push({ text: `${weapon.name} : ${chance} % de toucher`, color: THEME.text });
-        lines.push({ text: `Dégâts : ${dmg.min}–${dmg.max} ${weapon.damageType}`, color: THEME.text });
-        if (preview.mode === 'advantage') lines.push({ text: `Avantage : ${preview.advantages.join(', ')}`, color: THEME.green });
-        if (preview.mode === 'disadvantage') lines.push({ text: `Désavantage : ${preview.disadvantages.join(', ')}`, color: THEME.red });
-        if (!hero.hasAction) lines.push({ text: 'Action déjà utilisée ce tour-ci.', color: THEME.textDim });
-        else if (!reachable) lines.push({ text: 'Hors de portée ce tour-ci.', color: THEME.textDim });
-        else if (from !== hero.pos) lines.push({ text: 'Clic : s’approcher puis attaquer', color: THEME.gold });
-        else lines.push({ text: 'Clic : attaquer', color: THEME.gold });
-        if (threats.length > 0) lines.push({ text: `⚠ Attaque d’opportunité : ${threats.map((t) => t.name).join(', ')}`, color: THEME.red });
-      }
-      this.showTip(pointer, lines);
+      hideTip();
       return;
     }
-    if (target) {
-      this.showTip(pointer, [
-        { text: target.name, color: THEME.gold, bold: true },
-        { text: `PV ${target.hp}/${target.maxHp} · CA ${target.armorClass}`, color: THEME.textDim },
-      ]);
-      return;
-    }
+    const o = this.cellOrigin(cell);
+    this.hoverRing.lineStyle(2, 0xffffff, 0.5).strokeRect(o.x + 1, o.y + 1, this.cell - 2, this.cell - 2);
+    const lines = this.previewAt(cell);
+    if (lines.length) {
+      const p = this.screenPoint(pointer.worldX, pointer.worldY);
+      showTip(lines, p.x, p.y, pointer.wasTouch);
+    } else hideTip();
+  }
 
-    const terrain = this.state.map.tiles[cell.y][cell.x];
-    if (!this.canPlay()) return this.tooltip.hide();
+  /** Dessine l'aperçu de ce qui se passerait en cliquant sur `cell` et renvoie l'infobulle. */
+  private previewAt(cell: Pos): TipLine[] {
     this.pathLayer.clear();
-    const path = pathTo(this.reach, cell);
-    if (path && path.length > 0) {
-      const threats = opportunityThreats(this.state, hero, path);
-      this.drawPath(path, threats.length > 0);
-      const cost = this.reach.get(posKey(cell))!.cost;
-      const lines: TooltipLine[] = [{ text: `Se déplacer : ${cost} case${cost > 1 ? 's' : ''}`, color: THEME.gold }];
-      if (terrain === 'difficult') lines.push({ text: 'Broussailles : terrain difficile', color: THEME.textDim });
-      if (threats.length > 0) {
-        lines.push({ text: `⚠ Attaque d’opportunité : ${threats.map((t) => t.name).join(', ')}`, color: THEME.red });
-        lines.push({ text: 'Astuce : Se désengager (3) l’évite.', color: THEME.textDim });
+    this.areaLayer.clear();
+    const unit = unitAt(this.state, cell);
+    if (!this.canPlay()) return unit ? this.unitTip(unit) : [];
+    const hero = activeUnit(this.state);
+    if (this.selected) {
+      const d = ACTIONS[this.selected];
+      const target: ActionTarget = d.target === 'point' ? { pos: cell } : { unitId: unit?.id };
+      if (d.special === 'attack' || d.special === 'maneuver' || d.special === 'warPriest') {
+        if (unit && areHostile(hero, unit)) return this.attackPreviewTip(hero, unit, d.id);
+        return unit ? this.unitTip(unit) : this.moveTip(cell);
       }
-      this.showTip(pointer, lines);
-    } else if (terrain === 'low') {
-      this.showTip(pointer, [{ text: 'Obstacle bas', color: THEME.gold }, { text: 'Couvert partiel contre les tirs.', color: THEME.textDim }]);
-    } else if (terrain === 'difficult') {
-      this.showTip(pointer, [{ text: 'Broussailles', color: THEME.gold }, { text: 'Terrain difficile : 2 cases de déplacement.', color: THEME.textDim }]);
-    } else {
-      this.tooltip.hide();
+      if (!isValidTarget(this.state, hero, d.id, target)) return unit ? [...this.unitTip(unit), { text: 'Cible invalide pour ce sort.', tone: 'bad' }] : [];
+      const p = previewAction(this.state, hero, d.id, target);
+      this.drawArea(p.area, d.color ?? 0xff8a30);
+      const lines: TipLine[] = [{ text: d.name, tone: 'title' }, ...p.lines.map((t) => ({ text: t, tone: 'dim' as const }))];
+      for (const t of p.targets) {
+        lines.push({ text: `${t.unit.name}${t.ally ? ' (allié !)' : ''}`, tone: t.ally && !d.heal && d.special !== 'bless' && d.special !== 'potion' && d.special !== 'mageArmor' ? 'bad' : 'gold' });
+        for (const l of t.lines) lines.push(l);
+      }
+      if (p.area.length && !p.targets.length) lines.push({ text: 'Personne dans la zone.', tone: 'dim' });
+      return lines;
+    }
+    if (unit && areHostile(hero, unit) && isUp(unit)) return this.attackPreviewTip(hero, unit, 'attack');
+    if (unit) return this.unitTip(unit);
+    return this.moveTip(cell);
+  }
+
+  private moveTip(cell: Pos): TipLine[] {
+    const hero = activeUnit(this.state);
+    const node = this.reach.get(posKey(cell));
+    if (!node || !node.canStop || node.cost === 0) return [];
+    const path = pathTo(this.reach, cell) ?? [];
+    const threats = opportunityThreats(this.state, hero, path);
+    this.drawPath(path, threats.length > 0);
+    const lines: TipLine[] = [`Se déplacer : ${node.cost} case${node.cost > 1 ? 's' : ''} (reste ${hero.movementLeft - node.cost})`];
+    if (threats.length) lines.push({ text: `Attaque d’opportunité de ${threats.map((t) => t.name).join(', ')} !`, tone: 'bad' });
+    return lines;
+  }
+
+  private unitTip(u: Unit): TipLine[] {
+    const lines: TipLine[] = [{ text: u.name, tone: 'title' }, { text: u.title, tone: 'dim' }, `PV ${Math.max(0, u.hp)}/${u.maxHp}${u.tempHp ? ` (+${u.tempHp})` : ''} · CA ${armorClassOf(u)}`];
+    if (u.weapons.length) lines.push(u.weapons.map((w) => `${w.name} ${w.damageDice}`).join(' · '));
+    for (const c of u.conditions) lines.push({ text: `${CONDITION_LABELS[c.id].label} : ${CONDITION_LABELS[c.id].text}`, tone: CONDITION_LABELS[c.id].tone === 'good' ? 'good' : 'bad' });
+    if (u.resistances.length) lines.push({ text: `Résistance : ${u.resistances.join(', ')}`, tone: 'dim' });
+    if (u.vulnerabilities.length) lines.push({ text: `Vulnérable : ${u.vulnerabilities.join(', ')}`, tone: 'good' });
+    if (u.immunities.length) lines.push({ text: `Immunité : ${u.immunities.join(', ')}`, tone: 'dim' });
+    if (isDown(u)) lines.push({ text: `À terre — ${u.deathSaves.success} réussite(s), ${u.deathSaves.fail} échec(s)`, tone: 'bad' });
+    return lines;
+  }
+
+  /** Case d'où attaquer `target` au corps à corps (ou à distance) en se déplaçant le moins possible. */
+  private approachCell(hero: Unit, target: Unit): { pos: Pos; threats: Unit[] } | null {
+    if (weaponFor(this.state, hero, target)) return { pos: hero.pos, threats: [] };
+    let best: { pos: Pos; cost: number; threats: Unit[] } | null = null;
+    for (const node of this.reach.values()) {
+      if (!node.canStop || !weaponFor(this.state, hero, target, node.pos)) continue;
+      const threats = opportunityThreats(this.state, hero, pathTo(this.reach, node.pos) ?? []);
+      const cost = node.cost + threats.length * 100;
+      if (!best || cost < best.cost) best = { pos: node.pos, cost, threats };
+    }
+    return best;
+  }
+
+  private attackPreviewTip(hero: Unit, target: Unit, actionId: string): TipLine[] {
+    const lines = this.unitTip(target);
+    const check = canUse(this.state, hero, actionId);
+    if (!check.ok) return [...lines, { text: check.reason ?? '', tone: 'dim' }];
+    const approach = this.approachCell(hero, target);
+    if (!approach) return [...lines, { text: 'Hors de portée.', tone: 'dim' }];
+    if (!samePos(approach.pos, hero.pos)) this.drawPath(pathTo(this.reach, approach.pos) ?? [], approach.threats.length > 0);
+    const p = previewAction(this.state, hero, actionId, { unitId: target.id }, approach.pos);
+    const t = p.targets[0];
+    if (!t) return lines;
+    lines.push({ text: ACTIONS[actionId].name, tone: 'gold' }, ...t.lines);
+    if (!samePos(approach.pos, hero.pos)) lines.push({ text: 'Déplacement automatique avant l’attaque.', tone: 'dim' });
+    if (approach.threats.length) lines.push({ text: `Attaque d’opportunité de ${approach.threats.map((u) => u.name).join(', ')} !`, tone: 'bad' });
+    return lines;
+  }
+
+  private drawPath(path: Pos[], danger: boolean): void {
+    const g = this.pathLayer;
+    g.clear();
+    if (!path.length) return;
+    const color = danger ? 0xff5a40 : 0xf0cf72;
+    const hero = activeUnit(this.state);
+    let prev = this.cellCenter(hero.pos);
+    for (const p of path) {
+      const c = this.cellCenter(p);
+      g.lineStyle(4 * this.k, color, 0.75).lineBetween(prev.x, prev.y, c.x, c.y);
+      prev = c;
+    }
+    g.fillStyle(color, 0.9).fillCircle(prev.x, prev.y, 6 * this.k);
+  }
+
+  private drawArea(cells: Pos[], color: number): void {
+    const g = this.areaLayer;
+    g.clear();
+    for (const c of cells) {
+      const o = this.cellOrigin(c);
+      g.fillStyle(color, 0.3).fillRect(o.x, o.y, this.cell, this.cell);
+      g.lineStyle(1, color, 0.6).strokeRect(o.x + 0.5, o.y + 0.5, this.cell - 1, this.cell - 1);
     }
   }
 
+  // ================================================================ clics
+
   private async onClick(pointer: Phaser.Input.Pointer): Promise<void> {
     const cell = this.pointerToCell(pointer);
+    if (!cell) return;
+    const unit = unitAt(this.state, cell);
+    if (!this.canPlay()) {
+      if (unit) this.inspectUnit(unit.id);
+      return;
+    }
+    // Au doigt : un premier toucher montre l'aperçu, un second confirme.
     if (pointer.wasTouch) {
-      // Premier toucher : aperçu (chemin, chance de toucher). Second toucher sur la même case : on agit.
-      if (!cell) {
-        this.pendingTap = null;
-        this.tooltip.hide();
-        this.hoverRing.clear();
-        if (this.canPlay()) this.pathLayer.clear();
-        return;
-      }
-      const key = posKey(cell);
+      const key = `${posKey(cell)}|${this.selected ?? ''}`;
       if (this.pendingTap !== key) {
         this.pendingTap = key;
         this.onHover(pointer);
         return;
       }
       this.pendingTap = null;
+      hideTip();
     }
-    if (!cell || !this.canPlay()) return;
     const hero = activeUnit(this.state);
-    const target = unitAt(this.state, cell);
-
-    if (target && target.faction !== hero.faction) {
-      if (!hero.hasAction) return this.flashHint('Action déjà utilisée ce tour-ci.');
-      let dest: Pos | null = null;
-      if (!canAttack(this.state, hero, target)) {
-        dest = this.approachCell(hero, target)?.pos ?? null;
-        if (!dest) return this.flashHint('Hors de portée ce tour-ci.');
+    if (this.selected) {
+      const d = ACTIONS[this.selected];
+      const weapon = d.special === 'attack' || d.special === 'maneuver' || d.special === 'warPriest';
+      if (weapon && unit && areHostile(hero, unit)) {
+        await this.attackWithApproach(hero, unit, d.id);
+        return;
       }
+      if (weapon && !unit) {
+        await this.moveTo(cell);
+        return;
+      }
+      const target: ActionTarget = d.target === 'point' ? { pos: cell } : { unitId: unit?.id };
+      if (!isValidTarget(this.state, hero, d.id, target)) {
+        this.B.hud.hint('Cible invalide.');
+        return;
+      }
+      const id = d.id;
       await this.act(async () => {
-        if (dest) await this.animateMove(hero, dest);
-        if (isAlive(hero) && canAttack(this.state, hero, target)) {
-          const outcome = performAttack(this.state, hero.id, target.id, this.rng);
-          if (outcome) await this.animateAttack(outcome);
-        }
+        const out = performAction(this.state, hero.id, id, target, this.B.rng);
+        if (out) await this.playOutcome(out);
       });
       return;
     }
-
-    if (!target && pathTo(this.reach, cell)) {
-      await this.act(() => this.animateMove(hero, cell));
+    if (unit && areHostile(hero, unit) && isUp(unit)) {
+      await this.attackWithApproach(hero, unit, 'attack');
+      return;
     }
+    if (unit) {
+      this.inspectUnit(unit.id);
+      return;
+    }
+    await this.moveTo(cell);
   }
 
-  /** Exécute une action du joueur en bloquant l'interface pendant l'animation. */
-  private async act(fn: () => Promise<void>): Promise<void> {
-    this.busy = true;
-    this.pendingTap = null;
-    this.tooltip.hide();
-    this.hoverRing.clear();
-    this.refresh();
-    await fn();
-    this.busy = false;
-    this.refresh();
-    this.checkEnd();
-  }
-
-  private onDash(): void {
-    if (!this.canPlay()) return;
-    const hero = this.hero();
-    void this.act(async () => {
-      if (dash(this.state, hero.id)) this.floatingText(this.cellCenter(hero.pos), 'Foncer !', THEME.gold);
+  private async moveTo(cell: Pos): Promise<void> {
+    const node = this.reach.get(posKey(cell));
+    if (!node || !node.canStop || node.cost === 0) return;
+    const hero = activeUnit(this.state);
+    await this.act(async () => {
+      const events = moveUnit(this.state, hero.id, cell, this.B.rng);
+      if (events) await this.playMoveEvents(hero, events);
     });
   }
 
-  private onDisengage(): void {
-    if (!this.canPlay()) return;
-    const hero = this.hero();
-    void this.act(async () => {
-      if (disengage(this.state, hero.id)) this.floatingText(this.cellCenter(hero.pos), 'Désengagée', THEME.blue);
-    });
-  }
-
-  private onSecondWind(): void {
-    if (!this.canPlay()) return;
-    const hero = this.hero();
-    if (hero.hp >= hero.maxHp) return this.flashHint('Brunhilde a déjà tous ses PV.');
-    void this.act(async () => {
-      const healed = useSecondWind(this.state, hero.id, this.rng);
-      if (healed !== null) await this.animateHeal(hero, healed);
-    });
-  }
-
-  private async onEndTurn(): Promise<void> {
-    if (!this.canPlay()) return;
-    this.busy = true;
-    this.tooltip.hide();
-    endTurn(this.state);
-    this.refresh();
-    await this.runEnemyTurns();
-    this.busy = false;
-    this.refresh();
-    this.checkEnd();
-    this.startTurn();
-  }
-
-  private async runEnemyTurns(): Promise<void> {
-    while (this.state.status === 'ongoing' && activeUnit(this.state).faction === 'enemies') {
-      const enemy = activeUnit(this.state);
-      this.startTurn();
-      await this.wait(700);
-      for (let i = 0; i < 10 && this.state.status === 'ongoing'; i++) {
-        const step = nextAiStep(this.state, enemy);
-        if (!step) break;
-        if (step.type === 'move') {
-          await this.animateMove(enemy, step.to);
-        } else if (step.type === 'attack') {
-          await this.wait(150);
-          const outcome = performAttack(this.state, enemy.id, step.targetId, this.rng);
-          if (!outcome) break;
-          await this.animateAttack(outcome);
-        } else {
-          const hpBefore = enemy.hp;
-          if (!applyAiStep(this.state, enemy, step, this.rng)) break;
-          const c = this.cellCenter(enemy.pos);
-          if (step.type === 'disengage') this.floatingText(c, 'Fuite agile', THEME.blue);
-          if (step.type === 'dash') this.floatingText(c, 'Foncer !', THEME.gold);
-          if (step.type === 'secondWind') await this.animateHeal(enemy, enemy.hp - hpBefore);
-          this.refresh();
-          await this.wait(450);
-        }
+  private async attackWithApproach(hero: Unit, target: Unit, actionId: string): Promise<void> {
+    if (!canUse(this.state, hero, actionId).ok) {
+      this.B.hud.hint(canUse(this.state, hero, actionId).reason ?? null);
+      return;
+    }
+    const approach = this.approachCell(hero, target);
+    if (!approach) {
+      this.B.hud.hint('Cible hors de portée.');
+      return;
+    }
+    await this.act(async () => {
+      if (!samePos(approach.pos, hero.pos)) {
+        const events = moveUnit(this.state, hero.id, approach.pos, this.B.rng);
+        if (events) await this.playMoveEvents(hero, events);
+        if (!isUp(hero) || !isUp(target) || this.state.status !== 'ongoing') return;
       }
-      if (this.state.status !== 'ongoing') return;
-      await this.wait(250);
-      endTurn(this.state);
-      this.refresh();
-    }
+      const out = performAction(this.state, hero.id, actionId, { unitId: target.id }, this.B.rng);
+      if (out) await this.playOutcome(out);
+    });
   }
 
   // ================================================================ animations
@@ -737,13 +715,6 @@ export class BattleScene extends Phaser.Scene {
     return new Promise((resolve) => this.tweens.add({ targets: target, ...props, duration, ease, onComplete: () => resolve() }));
   }
 
-  private async animateMove(unit: Unit, dest: Pos): Promise<void> {
-    const events = moveUnit(this.state, unit.id, dest, this.rng);
-    if (!events) return;
-    await this.playMoveEvents(unit, events);
-    this.refresh();
-  }
-
   private async playMoveEvents(unit: Unit, events: MoveEvent[]): Promise<void> {
     this.highlight.clear();
     this.pathLayer.clear();
@@ -752,130 +723,185 @@ export class BattleScene extends Phaser.Scene {
     for (const ev of events) {
       if (ev.type === 'step') {
         const c = this.cellCenter(ev.pos);
-        view.container.setDepth(10 + c.y / 1000);
+        view.container.setDepth(10 + c.y / 10000);
         await Promise.all([
           this.tweenTo(view.container, { x: c.x, y: c.y }, STEP_MS, 'Linear'),
           this.tweenTo(view.token, { y: -8 * this.k }, STEP_MS / 2).then(() => this.tweenTo(view.token, { y: -2 * this.k }, STEP_MS / 2)),
         ]);
       } else {
+        await this.playOutcome(ev.outcome);
+      }
+    }
+  }
+
+  private async playTurnEvents(events: TurnEvent[]): Promise<void> {
+    for (const ev of events) {
+      if (ev.type === 'aura') await this.playOutcome(ev.outcome);
+      else if (ev.type === 'deathSave') {
+        const u = getUnit(this.state, ev.unitId);
+        const c = this.cellCenter(u.pos);
+        const text = { success: `Contre la mort : ${ev.natural} ✓`, fail: `Contre la mort : ${ev.natural} ✗`, revive: '20 ! Se relève', stable: 'Stabilisé', dead: 'Mort…' }[ev.result];
+        this.floatingText(c, text, ev.result === 'fail' || ev.result === 'dead' ? '#f08070' : '#b0e8a0', 18);
+        if (ev.result === 'dead') await this.animateDeath(u);
         this.refresh();
-        await this.animateAttack(ev.outcome);
+        await this.wait(700);
+      } else {
+        const u = getUnit(this.state, ev.unitId);
+        this.floatingText(this.cellCenter(u.pos), ev.text, '#e8dcc0', 16);
+        await this.wait(450);
       }
     }
   }
 
-  private async animateAttack(o: AttackOutcome): Promise<void> {
-    const attacker = getUnit(this.state, o.attackerId);
-    const target = getUnit(this.state, o.targetId);
-    const view = this.views.get(attacker.id)!;
-    const targetView = this.views.get(target.id)!;
-    const from = { x: view.container.x, y: view.container.y };
-    const to = { x: targetView.container.x, y: targetView.container.y };
-    const angle = Phaser.Math.Angle.Between(from.x, from.y, to.x, to.y);
-    this.log.update(this.state.log);
+  private viewCenter(id: string): { x: number; y: number } {
+    const v = this.views.get(id);
+    if (v) return { x: v.container.x, y: v.container.y };
+    return this.cellCenter(getUnit(this.state, id).pos);
+  }
 
-    if (o.opportunity) this.floatingText({ x: to.x, y: to.y + 40 }, 'Attaque d’opportunité !', THEME.red, 15);
-    this.showDiceRoll(attacker, o);
-
-    if (o.weapon.kind === 'ranged') {
-      // Recul de l'archer et vol de la flèche.
-      await this.tweenTo(view.container, { x: from.x - Math.cos(angle) * 5, y: from.y - Math.sin(angle) * 5 }, 120);
-      const arrow = this.add.image(from.x, from.y, 'arrow').setRotation(angle).setDepth(600);
-      const dist = Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y);
-      const end = o.result.hit ? to : { x: to.x + Math.cos(angle + 0.25) * 30, y: to.y + Math.sin(angle + 0.25) * 30 };
-      void this.tweenTo(view.container, from, 150);
-      await this.tweenTo(arrow, { x: end.x, y: end.y }, Math.max(160, dist * 0.9), 'Linear');
-      if (o.result.hit) arrow.destroy();
-      else this.tweens.add({ targets: arrow, alpha: 0, delay: 300, duration: 300, onComplete: () => arrow.destroy() });
-    } else {
-      // Élan vers la cible et entaille.
-      await this.tweenTo(view.container, { x: from.x + (to.x - from.x) * 0.35, y: from.y + (to.y - from.y) * 0.35 }, 110, 'Quad.easeIn');
-      const slash = this.add.image(to.x, to.y - 4, 'slash').setRotation(angle + Math.PI / 2).setDepth(600).setScale(0.6).setAlpha(0.95);
-      slash.setTint(o.result.critical ? 0xffd860 : 0xffffff);
-      this.tweens.add({ targets: slash, scale: 1.1, alpha: 0, duration: 260, onComplete: () => slash.destroy() });
-      void this.tweenTo(view.container, from, 160);
+  /** Anime le résultat d'une action : déplacement d'élan, projectile, zone, chiffres. */
+  private async playOutcome(o: ActionOutcome): Promise<void> {
+    const actor = getUnit(this.state, o.actorId);
+    const view = this.views.get(actor.id);
+    const from = view ? { x: view.container.x, y: view.container.y } : this.cellCenter(o.origin);
+    const d = ACTIONS[o.actionId];
+    const color = o.color ?? d?.color ?? 0xffffff;
+    if (o.opportunity && o.targetPos) this.floatingText({ x: this.cellCenter(o.targetPos).x, y: this.cellCenter(o.targetPos).y + 34 * this.k }, 'Attaque d’opportunité !', '#f08070', 15);
+    else if (d && o.actionId !== 'attack' && (d.spellLevel !== undefined || d.resource || d.special === 'hide' || d.special === 'dodge' || d.special === 'potion' || d.special === 'dash' || d.special === 'disengage')) {
+      this.floatingText({ x: from.x, y: from.y - 30 * this.k }, d.name, d.spellLevel !== undefined ? '#d8b8ff' : '#f0dca0', 16);
     }
 
-    if (o.result.hit) {
-      targetView.token.setTintFill(0xffffff);
-      this.time.delayedCall(90, () => targetView.token.clearTint());
-      this.tweens.add({ targets: targetView.container, x: to.x + Math.cos(angle) * 6, y: to.y + Math.sin(angle) * 6, duration: 60, yoyo: true, repeat: 1 });
-      this.burst(to, o.result.critical ? 0xffd860 : 0xb02020, o.result.critical ? 26 : 14);
-      if (o.result.critical) {
-        this.cameras.main.shake(260, 0.012);
-        this.cameras.main.flash(120, 255, 220, 120);
-        this.floatingText({ x: to.x, y: to.y - 34 }, 'CRITIQUE !', THEME.gold, 18);
-      } else if (target.faction === 'heroes') {
-        this.cameras.main.shake(140, 0.004);
+    const targets = o.results.map((r) => ({ r, pos: this.viewCenter(r.targetId) }));
+    switch (o.fx) {
+      case 'slash': {
+        const to = targets[0]?.pos ?? from;
+        if (view) {
+          await this.tweenTo(view.container, { x: from.x + (to.x - from.x) * 0.35, y: from.y + (to.y - from.y) * 0.35 }, 110, 'Quad.easeIn');
+          const angle = Phaser.Math.Angle.Between(from.x, from.y, to.x, to.y);
+          const slash = this.add.image(to.x, to.y - 4, 'slash').setRotation(angle + Math.PI / 2).setDepth(600).setScale(0.6 * this.k).setAlpha(0.95);
+          slash.setTint(targets[0]?.r.critical ? 0xffd860 : 0xffffff);
+          this.tweens.add({ targets: slash, scale: 1.1 * this.k, alpha: 0, duration: 260, onComplete: () => slash.destroy() });
+          void this.tweenTo(view.container, from, 160);
+        }
+        break;
       }
-      this.floatingText(to, `−${o.result.damage}`, o.result.critical ? THEME.gold : THEME.red, 28);
-    } else {
-      this.tweens.add({ targets: targetView.container, x: to.x - Math.sin(angle) * 10, y: to.y + Math.cos(angle) * 10, duration: 110, yoyo: true });
-      this.floatingText(to, 'Raté', THEME.textDim, 22);
+      case 'arrow': {
+        const to = targets[0]?.pos ?? from;
+        const angle = Phaser.Math.Angle.Between(from.x, from.y, to.x, to.y);
+        const arrow = this.add.image(from.x, from.y, 'arrow').setRotation(angle).setDepth(600).setScale(this.k);
+        const hit = targets[0]?.r.hit;
+        const end = hit ? to : { x: to.x + Math.cos(angle + 0.25) * 30 * this.k, y: to.y + Math.sin(angle + 0.25) * 30 * this.k };
+        await this.tweenTo(arrow, { x: end.x, y: end.y }, Math.max(160, Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y) * 0.9 / this.k), 'Linear');
+        if (hit) arrow.destroy();
+        else this.tweens.add({ targets: arrow, alpha: 0, delay: 300, duration: 300, onComplete: () => arrow.destroy() });
+        break;
+      }
+      case 'bolt': {
+        const ends = targets.length ? [...new Map(targets.map((t) => [t.r.targetId, t.pos])).values()] : [];
+        const shots = Math.max(1, Math.min(4, o.results.length || 1));
+        for (let i = 0; i < shots; i++) {
+          const to = ends[i % Math.max(1, ends.length)] ?? from;
+          const orb = this.add.image(from.x, from.y - 8 * this.k, 'glow').setTint(color).setBlendMode(Phaser.BlendModes.ADD).setDepth(600).setScale(0.35 * this.k);
+          this.add.particles(0, 0, 'spark', { follow: orb, lifespan: 260, scale: { start: 0.7 * this.k, end: 0 }, tint: color, frequency: 18, blendMode: 'ADD' }).setDepth(599);
+          await this.tweenTo(orb, { x: to.x, y: to.y }, 220 + Phaser.Math.Distance.Between(from.x, from.y, to.x, to.y) * 0.5 / this.k, 'Quad.easeIn');
+          orb.destroy();
+          this.burst(to, color, 16);
+        }
+        break;
+      }
+      case 'burst': {
+        const cells = o.area ?? [];
+        const flashes = cells.map((c) => {
+          const p = this.cellOrigin(c);
+          return this.add.rectangle(p.x, p.y, this.cell, this.cell, color, 0.55).setOrigin(0).setDepth(590).setBlendMode(Phaser.BlendModes.ADD);
+        });
+        const center = o.targetPos ? this.cellCenter(o.targetPos) : from;
+        this.burst(center, color, 40);
+        if (cells.length > 12) this.cameras.main.shake(260, 0.01);
+        this.tweens.add({ targets: flashes, alpha: 0, duration: 700, onComplete: () => flashes.forEach((f) => f.destroy()) });
+        await this.wait(260);
+        break;
+      }
+      case 'heal':
+        for (const t of targets) this.sparkle(t.pos, [0x9be07a, 0xe8ffd0]);
+        await this.wait(200);
+        break;
+      case 'buff':
+      case 'debuff':
+        for (const t of targets.length ? targets : [{ pos: from }]) {
+          const ring = this.add.circle(t.pos.x, t.pos.y, this.cell * 0.3, color, 0).setStrokeStyle(3 * this.k, color, 0.9).setDepth(600);
+          this.tweens.add({ targets: ring, radius: this.cell * 0.7, alpha: 0, duration: 600, onComplete: () => ring.destroy() });
+        }
+        await this.wait(250);
+        break;
     }
-    this.drawHpBar(target);
-    if (o.killed) await this.animateDeath(target);
+
+    for (const { r, pos } of targets) this.showResult(r, pos, o);
     this.refresh();
-    await this.wait(520);
+    const deaths = targets.filter((t) => t.r.killed);
+    await Promise.all(deaths.map((t) => this.animateDeath(getUnit(this.state, t.r.targetId))));
+    await this.wait(targets.length ? 560 : 250);
   }
 
-  /** Petit cartouche au-dessus de l'attaquant qui montre le jet de d20. */
-  private showDiceRoll(attacker: Unit, o: AttackOutcome): void {
-    const view = this.views.get(attacker.id)!;
-    const r = o.result;
-    const dice = r.d20.length > 1 ? `${r.d20[0]} | ${r.d20[1]} → ${r.natural}` : `${r.natural}`;
-    const sign = r.bonus >= 0 ? '+' : '−';
-    const text = `d20 ${dice} ${sign} ${Math.abs(r.bonus)} = ${r.total}   contre CA ${r.targetAc}`;
-    const color = r.critical ? THEME.gold : r.hit ? THEME.green : THEME.red;
-    const label = this.add.text(0, 0, text, textStyle(16, color, { fontStyle: 'bold' })).setOrigin(0.5);
-    const bg = this.add.graphics();
-    const bh = label.height + 8;
-    bg.fillStyle(0x0d0a08, 0.92).fillRoundedRect(-label.width / 2 - 10, -bh / 2, label.width + 20, bh, 8);
-    bg.lineStyle(1.5, Phaser.Display.Color.HexStringToColor(color).color, 0.8).strokeRoundedRect(-label.width / 2 - 10, -bh / 2, label.width + 20, bh, 8);
-    const x = Phaser.Math.Clamp(view.container.x, this.gridX + label.width / 2 + 12, this.gridX + this.gridW - label.width / 2 - 12);
-    const y = Math.max(this.gridY + fs(18), view.container.y - 48 * this.k);
-    const c = this.add.container(x, y + 8, [bg, label]).setDepth(980).setAlpha(0);
-    this.tweens.add({ targets: c, alpha: 1, y, duration: 160 });
-    this.tweens.add({ targets: c, alpha: 0, delay: 1500, duration: 300, onComplete: () => c.destroy() });
+  private showResult(r: HitResult, at: { x: number; y: number }, o: ActionOutcome): void {
+    const unit = getUnit(this.state, r.targetId);
+    const view = this.views.get(unit.id);
+    if (r.note && !r.damage) this.floatingText({ x: at.x, y: at.y - 22 * this.k }, r.note, '#9fc7ff', 18);
+    if (r.healed !== undefined) {
+      this.floatingText(at, `+${r.healed} PV`, '#9be07a', 24);
+      return;
+    }
+    if (r.kind === 'attack' && !r.hit) {
+      this.floatingText(at, 'Raté', '#bfb49c', 20);
+      if (view) this.tweens.add({ targets: view.container, x: at.x + 8 * this.k, duration: 90, yoyo: true });
+      return;
+    }
+    if (r.kind === 'save' && r.saved && !r.damage) {
+      this.floatingText(at, 'Résiste', '#bfb49c', 18);
+      return;
+    }
+    if (r.damage !== undefined && r.damage > 0) {
+      if (view) {
+        view.token.setTintFill(0xffffff);
+        this.time.delayedCall(90, () => view.token.clearTint());
+        const angle = Phaser.Math.Angle.Between(o.origin.x, o.origin.y, unit.pos.x, unit.pos.y);
+        this.tweens.add({ targets: view.container, x: at.x + Math.cos(angle) * 6 * this.k, duration: 60, yoyo: true, repeat: 1 });
+      }
+      this.burst(at, r.critical ? 0xffd860 : 0xb02020, r.critical ? 26 : 12);
+      if (r.critical) {
+        this.cameras.main.shake(260, 0.012);
+        this.floatingText({ x: at.x, y: at.y - 30 * this.k }, 'CRITIQUE !', '#ffd860', 18);
+      } else if (unit.faction === 'heroes') this.cameras.main.shake(120, 0.004);
+      this.floatingText(at, `−${r.damage}`, r.critical ? '#ffd860' : '#ff6a50', 28);
+    } else if (r.damage === 0 && r.kind !== 'effect') this.floatingText(at, '0', '#bfb49c', 20);
+    if (r.condition && CONDITION_LABELS[r.condition]) this.floatingText({ x: at.x, y: at.y + 26 * this.k }, CONDITION_LABELS[r.condition].label, CONDITION_LABELS[r.condition].tone === 'good' ? '#b0e8a0' : '#f0c070', 16);
+    if (r.downed) this.floatingText({ x: at.x, y: at.y + 26 * this.k }, 'À terre !', '#f08070', 18);
   }
 
   private async animateDeath(unit: Unit): Promise<void> {
-    const view = this.views.get(unit.id)!;
-    view.container.setDepth(6);
+    const view = this.views.get(unit.id);
+    if (!view || !view.container.visible) return;
     this.tweens.killTweensOf(view.token);
     view.token.setTint(0x6a6058);
     await Promise.all([
-      this.tweenTo(view.token, { angle: 80, alpha: 0.55, scaleX: view.token.scaleX * 0.85, scaleY: view.token.scaleY * 0.85 }, 450, 'Back.easeIn'),
-      this.tweenTo(view.shadow, { alpha: 0 }, 450),
+      this.tweenTo(view.token, { angle: 80, alpha: 0, scaleX: view.baseScale * 0.8, scaleY: view.baseScale * 0.8 }, 600, 'Back.easeIn'),
+      this.tweenTo(view.shadow, { alpha: 0 }, 600),
+      this.tweenTo(view.hpBar, { alpha: 0 }, 300),
     ]);
+    view.container.setVisible(false);
   }
 
-  private async animateHeal(unit: Unit, amount: number): Promise<void> {
-    const c = this.cellCenter(unit.pos);
-    this.add.particles(c.x, c.y + 10, 'spark', {
-      speedY: { min: -70, max: -30 },
-      speedX: { min: -25, max: 25 },
-      lifespan: 900,
-      scale: { start: 1, end: 0 },
-      tint: [0x9be07a, 0xe8ffd0],
-      quantity: 2,
-      frequency: 30,
-      duration: 500,
-      blendMode: 'ADD',
+  private sparkle(at: { x: number; y: number }, tint: number[]): void {
+    const e = this.add.particles(at.x, at.y + 10 * this.k, 'spark', {
+      speedY: { min: -70 * this.k, max: -30 * this.k }, speedX: { min: -25 * this.k, max: 25 * this.k }, lifespan: 900,
+      scale: { start: this.k, end: 0 }, tint, quantity: 2, frequency: 30, duration: 500, blendMode: 'ADD',
     }).setDepth(600);
-    this.floatingText(c, `+${amount} PV`, THEME.green, 26);
-    this.drawHpBar(unit);
-    this.refresh();
-    await this.wait(600);
+    this.time.delayedCall(1500, () => e.destroy());
   }
 
   private burst(at: { x: number; y: number }, color: number, quantity: number): void {
     const emitter = this.add.particles(at.x, at.y, 'spark', {
-      speed: { min: 40, max: 160 },
-      lifespan: 450,
-      scale: { start: 0.9, end: 0 },
-      tint: color,
-      emitting: false,
+      speed: { min: 40 * this.k, max: 160 * this.k }, lifespan: 450, scale: { start: 0.9 * this.k, end: 0 }, tint: color, emitting: false,
     }).setDepth(600);
     emitter.explode(quantity);
     this.time.delayedCall(700, () => emitter.destroy());
@@ -883,67 +909,17 @@ export class BattleScene extends Phaser.Scene {
 
   private floatingText(at: { x: number; y: number }, text: string, color: string, size = 20): void {
     const t = this.add
-      .text(at.x, at.y - 18, text, titleStyle(size, color, { fontStyle: 'bold', stroke: '#000000', strokeThickness: 5 }))
+      .text(at.x, at.y - 18 * this.k, text, { fontFamily: 'Cinzel, serif', fontStyle: 'bold', fontSize: `${Math.round(size * this.k)}px`, color, stroke: '#000000', strokeThickness: Math.max(3, 5 * this.k) })
       .setOrigin(0.5)
       .setDepth(990)
       .setScale(0.6);
+    // Reste dans le plateau.
+    t.x = Phaser.Math.Clamp(t.x, t.width / 2 + 4, this.scale.width - t.width / 2 - 4);
     this.tweens.add({ targets: t, scale: 1, duration: 140, ease: 'Back.easeOut' });
-    this.tweens.add({ targets: t, y: at.y - 62, alpha: 0, delay: 500, duration: 900, onComplete: () => t.destroy() });
+    this.tweens.add({ targets: t, y: at.y - 62 * this.k, alpha: 0, delay: 600, duration: 900, onComplete: () => t.destroy() });
   }
+}
 
-  // ================================================================ fin
-
-  private checkEnd(): void {
-    if (this.state.status === 'ongoing') return;
-    this.busy = true;
-    const victory = this.state.status === 'victory';
-    const hero = this.hero();
-    this.time.delayedCall(700, () => {
-      const cx = this.gridX + this.gridW / 2;
-      const cy = this.gridY + this.gridH / 2;
-      const shade = this.add.rectangle(cx, cy, this.gridW, this.gridH, 0x000000, 0.65).setDepth(1500).setAlpha(0);
-      // Le cadre est dessiné à la taille de référence puis agrandi avec les textes.
-      const z = this.L.fontScale;
-      const box = this.add.container(cx, cy).setDepth(1501).setAlpha(0);
-      const panel = drawPanel(this, -230 * z, -130 * z, 460 * z, 260 * z);
-      box.add(panel);
-      box.add(this.add.text(0, -84 * z, victory ? 'Victoire' : 'Défaite', titleStyle(54, victory ? THEME.gold : THEME.red, { stroke: '#000', strokeThickness: 4 })).setOrigin(0.5));
-      box.add(
-        this.add
-          .text(
-            0,
-            -18 * z,
-            victory
-              ? `Les gobelins sont vaincus en ${this.state.round} round${this.state.round > 1 ? 's' : ''}.\n${hero.name} termine avec ${hero.hp} PV sur ${hero.maxHp}.`
-              : `${hero.name} est tombée au round ${this.state.round}.\nLa Marche attendra sa revanche…`,
-            textStyle(19, THEME.text, { align: 'center', lineSpacing: 4 }),
-          )
-          .setOrigin(0.5),
-      );
-      const btn = this.add.graphics();
-      const drawBtn = (hover: boolean) => {
-        btn.clear();
-        btn.fillStyle(hover ? 0xf3e4bf : THEME.parchment).fillRoundedRect(-100 * z, 46 * z, 200 * z, 48 * z, 8);
-        btn.lineStyle(2, 0x6b5536).strokeRoundedRect(-100 * z, 46 * z, 200 * z, 48 * z, 8);
-      };
-      drawBtn(false);
-      box.add(btn);
-      box.add(this.add.text(0, 70 * z, 'Rejouer', titleStyle(22, THEME.ink, { fontStyle: 'bold' })).setOrigin(0.5));
-      const zone = this.add.zone(cx, cy + 70 * z, 200 * z, 48 * z).setInteractive({ useHandCursor: true }).setDepth(1502);
-      const replay = () => {
-        session.state = null;
-        session.rng = null;
-        this.scene.restart();
-      };
-      zone.on('pointerover', () => drawBtn(true));
-      zone.on('pointerout', () => drawBtn(false));
-      zone.on('pointerdown', () => {
-        this.cameras.main.fadeOut(300, 0, 0, 0);
-        this.cameras.main.once('camerafadeoutcomplete', replay);
-      });
-      this.input.keyboard?.once('keydown-ENTER', replay);
-      this.tweens.add({ targets: [shade, box], alpha: 1, duration: 400 });
-      if (victory) this.burst({ x: cx, y: cy - 84 * z }, 0xf0cf72, 40);
-    });
-  }
+function hasHidden(u: Unit): boolean {
+  return u.conditions.some((c) => c.id === 'hidden');
 }

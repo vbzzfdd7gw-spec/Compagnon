@@ -13,18 +13,32 @@ npm install      # la première fois
 npm run dev      # puis ouvrir http://localhost:5173
 ```
 
+## Le jeu
+
+Une campagne pour une compagnie de **4 héros** (guerrière, clerc, roublard, magicien) à travers la Marche :
+une carte de 14 étages (combats, élites, campements, trésors, marchand, événements) jusqu'au boss, Grohm le Broyeur.
+
+- **Actions D&D 5e par classe** : Second souffle, Fougue, manœuvres ; Ruse (action bonus), Attaque sournoise ;
+  sorts mineurs et emplacements (Projectile magique, Sommeil, Bouclier, Boule de feu…) ; Mot de guérison,
+  Arme spirituelle, Esprits gardiens, Renvoi des morts-vivants… Concentration, jets de sauvegarde, états,
+  attaques d'opportunité, jets contre la mort, réactions.
+- **Progression** : XP, niveaux 1 à 5 (Attaque supplémentaire, sous-classes au niveau 3), un point de talent par niveau
+  dans un arbre de 3 × 3 talents par classe, nouveaux sorts pour le magicien.
+- **Butin** : armes +1/+2, armes enflammées, armures, boucliers, capes, anneaux, potions ; équipement depuis l'écran Équipe.
+- **Repos** : repos court automatique après chaque combat, repos long au campement. Sauvegarde automatique.
+
 ## Commandes en jeu
 
 | Action | Commande |
 |---|---|
 | Se déplacer | clic sur une case bleue (le chemin s'affiche au survol) |
-| Attaquer | clic sur un ennemi (la guerrière s'approche si besoin) |
-| Foncer / Se désengager / Second souffle | touches 2 / 3 / 4, ou la barre d'actions |
-| Fin du tour | Espace |
+| Attaquer | clic sur un ennemi (le héros s'approche si besoin) |
+| Sort ou capacité | bouton de la barre d'actions, puis la cible |
+| Annuler | clic droit ou Échap |
+| Fin du tour / Tour auto | boutons en bas |
 
 Sur téléphone : touchez une case ou un ennemi pour voir l'aperçu (chemin, chance de toucher),
-puis touchez à nouveau pour confirmer. Le jeu s'adapte à l'écran : en portrait, le plateau est pivoté
-pour avoir des cases plus grandes ; tourner le téléphone ne fait pas perdre la partie.
+puis touchez à nouveau pour confirmer. L'interface est en HTML et s'adapte au portrait comme au paysage.
 
 Ajouter `?graine=42` à l'adresse rejoue toujours la même partie (dés identiques).
 
@@ -42,10 +56,11 @@ c'est lui que GitHub Pages publie.
 
 | Dossier | Contenu |
 |---|---|
-| `src/rules/` | Règles pures, sans Phaser, testées : dés, caractéristiques, grille, attaque, combat, IA |
-| `src/data/` | Créatures, rencontres et cartes en données |
-| `src/scenes/` | Écrans Phaser |
-| `src/ui/` | Composants d'interface (bouton, journal, infobulle, thème) |
+| `src/rules/` | Règles pures, sans Phaser, testées : dés, grille, combat, actions, personnages, campagne, IA |
+| `src/data/` | Classes, actions et sorts, talents, dons, objets, monstres, rencontres, cartes, événements |
+| `src/scenes/` | Plateau Phaser (combat) |
+| `src/ui/` | Interface HTML/CSS : HUD de combat, fiches de personnage, infobulles |
+| `src/app.ts` | Enchaînement des écrans (titre, carte, combat, butin, boutique…) |
 
 ## Avancement
 
@@ -53,4 +68,5 @@ c'est lui que GitHub Pages publie.
   - En plus : initiative, gobelin archer (ligne de vue, couvert), attaques d'opportunité, Foncer, Se désengager,
     Second souffle, style Duel, Fuite agile des gobelins, prise en tenaille, terrain difficile et obstacles bas.
   - Rendu : jetons illustrés (SVG), dalles et murs générés, torches, barre d'actions, jets de dés affichés, effets.
-- [ ] Étape 2 — Équipe (4 classes, initiative, IA de base)
+- [x] **Étape 2 — Équipe** : 4 classes jouables avec leurs actions, initiative, IA des monstres et « Tour auto » pour les héros.
+- [x] **Campagne** : carte, butin, montée de niveau, arbres de talents, boutique, événements, repos.
