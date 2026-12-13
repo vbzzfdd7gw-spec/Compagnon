@@ -14,13 +14,16 @@ export class CombatLog {
     private height: number,
   ) {
     drawPanel(scene, x, y, width, height);
-    scene.add.text(x + 16, y + 12, 'Journal de combat', titleStyle(15));
+    const title = scene.add.text(x + 16, y + 12, 'Journal de combat', titleStyle(15));
+    this.top = y + 12 + title.height + 6;
   }
+
+  private top: number;
 
   update(entries: string[]): void {
     for (const t of this.lines) t.destroy();
     this.lines = [];
-    const top = this.y + 40;
+    const top = this.top;
     const bottom = this.y + this.height - 12;
     let cursor = bottom;
     for (let i = entries.length - 1; i >= 0 && cursor > top; i--) {
