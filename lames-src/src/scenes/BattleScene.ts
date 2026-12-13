@@ -34,18 +34,12 @@ import { CombatLog } from '../ui/CombatLog';
 import { InitiativeBar } from '../ui/InitiativeBar';
 import { drawPanel } from '../ui/Panel';
 import { Tooltip, type TooltipLine } from '../ui/Tooltip';
-import { textStyle, titleStyle, THEME } from '../ui/theme';
-import { CELL, FLOOR_VARIANTS } from './BootScene';
+import { fs, setFontScale, textStyle, titleStyle, THEME } from '../ui/theme';
+import { FLOOR_VARIANTS } from './BootScene';
+import type { Layout } from './layout';
+import { session } from './session';
 
-export const GAME_WIDTH = 1280;
-export const GAME_HEIGHT = 824;
-
-const GRID_X = 24;
-const GRID_Y = 86;
-const PANEL_X = 880;
-const PANEL_W = 376;
 const STEP_MS = 120;
-const TOKEN = 46;
 
 interface UnitView {
   container: Phaser.GameObjects.Container;
@@ -58,6 +52,15 @@ interface UnitView {
 const hash = (x: number, y: number) => Math.abs((x * 73856093) ^ (y * 19349663)) % 1000;
 
 export class BattleScene extends Phaser.Scene {
+  private L!: Layout;
+  /** Taille d'une case et d'un jeton à l'écran, échelle par rapport à la case de référence (52). */
+  private cell = 52;
+  private token = 46;
+  private k = 1;
+  private gridX = 0;
+  private gridY = 0;
+  /** Au doigt : case touchée une première fois (aperçu), qu'un second toucher confirme. */
+  private pendingTap: string | null = null;
   private state!: CombatState;
   private rng: Rng = defaultRng;
   private views = new Map<string, UnitView>();
@@ -81,9 +84,25 @@ export class BattleScene extends Phaser.Scene {
   }
 
   create(): void {
-    const seed = new URLSearchParams(window.location.search).get('graine');
-    this.rng = seed ? seededRng(Number(seed)) : defaultRng;
-    this.state = createCombat(PROTOTYPE_ENCOUNTER, this.rng);
+    this.L = this.registry.get('layout') as Layout;
+    setFontScale(this.L.fontScale);
+    this.cell = this.L.cell;
+    this.k = this.cell / 52;
+    this.token = Math.round(this.cell * 0.88);
+    this.gridX = this.L.gridX;
+    this.gridY = this.L.gridY;
+    this.pendingTap = null;
+    // On reprend la partie en cours si le jeu a été recréé (rotation du téléphone).
+    if (session.state && session.state.status === 'ongoing' && session.rng) {
+      this.state = session.state;
+      this.rng = session.rng;
+    } else {
+      const seed = new URLSearchParams(window.location.search).get('graine');
+      this.rng = seed ? seededRng(Number(seed)) : defaultRng;
+      this.state = createCombat(PROTOTYPE_ENCOUNTER, this.rng);
+      session.state = this.state;
+      session.rng = this.rng;
+    }
     // Débogage : l'état du combat est consultable dans la console en mode développement.
     if (import.meta.env.DEV) (window as unknown as { combat: CombatState }).combat = this.state;
     this.views.clear();
@@ -91,8 +110,9 @@ export class BattleScene extends Phaser.Scene {
     this.lastTurnKey = '';
     this.cameras.main.setBackgroundColor(THEME.background);
 
-    this.add.text(GRID_X, 12, 'Les Lames de la Marche', titleStyle(30));
-    this.add.text(GRID_X + 2, 50, PROTOTYPE_ENCOUNTER.title, textStyle(18, THEME.textDim, { fontStyle: 'italic' }));
+    const T = this.L.title;
+    if (T) this.add.text(T.x, T.y, 'Les Lames de la Marche', titleStyle(T.size));
+    if (T?.subtitle) this.add.text(T.x + 2, T.y + 38, PROTOTYPE_ENCOUNTER.title, textStyle(18, THEME.textDim, { fontStyle: 'italic' }));
 
     this.drawMap();
     this.highlight = this.add.graphics().setDepth(3);
@@ -103,14 +123,20 @@ export class BattleScene extends Phaser.Scene {
     for (const unit of this.state.units) this.createUnitView(unit);
     this.drawAtmosphere();
 
-    this.initiativeBar = new InitiativeBar(this, GRID_X + this.state.map.width * CELL, 42);
-    this.heroPanel = new CharacterPanel(this, PANEL_X, GRID_Y, PANEL_W, this.hero());
-    this.turnText = this.add.text(PANEL_X + PANEL_W / 2, GRID_Y + 236, '', titleStyle(18)).setOrigin(0.5);
-    this.log = new CombatLog(this, PANEL_X, GRID_Y + 262, PANEL_W, GAME_HEIGHT - GRID_Y - 262 - 12);
+    const I = this.L.initiative;
+    this.initiativeBar = new InitiativeBar(this, I.rightX, I.y, I.size);
+    const H = this.L.hero;
+    this.heroPanel = new CharacterPanel(this, H.x, H.y, H.w, H.h, this.hero(), H.compact);
+    const TT = this.L.turnText;
+    this.turnText = this.add.text(TT.x, TT.y, '', titleStyle(TT.size)).setOrigin(TT.originX, 0.5);
+    const G = this.L.log;
+    this.log = new CombatLog(this, G.x, G.y, G.w, G.h);
     this.tooltip = new Tooltip(this);
     this.buildActionBar();
 
-    this.input.on('pointermove', (p: Phaser.Input.Pointer) => this.onHover(p));
+    this.input.on('pointermove', (p: Phaser.Input.Pointer) => {
+      if (!p.wasTouch) this.onHover(p);
+    });
     this.input.on('pointerdown', (p: Phaser.Input.Pointer) => this.onClick(p));
     const kb = this.input.keyboard;
     kb?.on('keydown-SPACE', () => this.onEndTurn());
@@ -137,59 +163,98 @@ export class BattleScene extends Phaser.Scene {
 
   // ================================================================ décor
 
+  /** Colonnes et lignes du plateau à l'écran (inversées quand le plateau est pivoté). */
+  private get cols(): number {
+    return this.L.transpose ? this.state.map.height : this.state.map.width;
+  }
+
+  private get rows(): number {
+    return this.L.transpose ? this.state.map.width : this.state.map.height;
+  }
+
+  private get gridW(): number {
+    return this.cols * this.cell;
+  }
+
+  private get gridH(): number {
+    return this.rows * this.cell;
+  }
+
+  /** Case de la carte ↔ case de l'écran (le pivot est une symétrie : la même formule marche dans les deux sens). */
+  private swap(p: Pos): Pos {
+    return this.L.transpose ? { x: p.y, y: p.x } : p;
+  }
+
+  /** Coin haut gauche, à l'écran, d'une case de la carte. */
+  private cellOrigin(p: Pos): { x: number; y: number } {
+    const s = this.swap(p);
+    return { x: this.gridX + s.x * this.cell, y: this.gridY + s.y * this.cell };
+  }
+
   private cellCenter(p: Pos): { x: number; y: number } {
-    return { x: GRID_X + p.x * CELL + CELL / 2, y: GRID_Y + p.y * CELL + CELL / 2 };
+    const o = this.cellOrigin(p);
+    return { x: o.x + this.cell / 2, y: o.y + this.cell / 2 };
   }
 
   private pointerToCell(p: Phaser.Input.Pointer): Pos | null {
-    const x = Math.floor((p.worldX - GRID_X) / CELL);
-    const y = Math.floor((p.worldY - GRID_Y) / CELL);
-    if (x < 0 || y < 0 || x >= this.state.map.width || y >= this.state.map.height) return null;
-    return { x, y };
+    const sx = Math.floor((p.worldX - this.gridX) / this.cell);
+    const sy = Math.floor((p.worldY - this.gridY) / this.cell);
+    if (sx < 0 || sy < 0 || sx >= this.cols || sy >= this.rows) return null;
+    return this.swap({ x: sx, y: sy });
   }
 
   private drawMap(): void {
     const { map } = this.state;
-    const tile = (x: number, y: number) => map.tiles[y]?.[x] ?? 'wall';
+    const C = this.cell;
+    const k = this.k;
+    // Terrain de la case affichée en (sx, sy) à l'écran.
+    const tile = (sx: number, sy: number) => {
+      if (sx < 0 || sy < 0 || sx >= this.cols || sy >= this.rows) return 'wall';
+      const p = this.swap({ x: sx, y: sy });
+      return map.tiles[p.y][p.x];
+    };
     const shadows = this.add.graphics().setDepth(1);
-    for (let y = 0; y < map.height; y++) {
-      for (let x = 0; x < map.width; x++) {
-        const px = GRID_X + x * CELL;
-        const py = GRID_Y + y * CELL;
-        const t = tile(x, y);
+    for (let sy = 0; sy < this.rows; sy++) {
+      for (let sx = 0; sx < this.cols; sx++) {
+        const px = this.gridX + sx * C;
+        const py = this.gridY + sy * C;
+        const t = tile(sx, sy);
+        const m = this.swap({ x: sx, y: sy });
         if (t === 'wall') {
-          this.add.image(px, py, 'wall').setOrigin(0).setDepth(2);
+          this.add.image(px, py, 'wall').setOrigin(0).setDisplaySize(C, C).setDepth(2);
           // Face avant du mur, visible quand il y a du sol en dessous.
-          if (tile(x, y + 1) !== 'wall' && y + 1 < map.height) this.add.image(px, py + CELL - 12, 'wall-face').setOrigin(0).setDepth(2);
+          if (sy + 1 < this.rows && tile(sx, sy + 1) !== 'wall') {
+            this.add.image(px, py + C - 12 * k, 'wall-face').setOrigin(0).setDisplaySize(C, 12 * k).setDepth(2);
+          }
           continue;
         }
-        this.add.image(px, py, `floor-${hash(x, y) % FLOOR_VARIANTS}`).setOrigin(0);
-        if (t === 'difficult') this.add.image(px, py, 'brambles').setOrigin(0).setDepth(1);
-        if (t === 'low') this.add.image(px, py, hash(y, x) % 3 === 0 ? 'rocks' : 'crate').setOrigin(0).setDepth(2);
-        // Ombres portées des murs (lumière venant du haut à gauche).
-        if (tile(x, y - 1) === 'wall') {
-          for (let i = 0; i < 4; i++) shadows.fillStyle(0x000000, 0.28 - i * 0.06).fillRect(px, py + i * 4, CELL, 4);
+        this.add.image(px, py, `floor-${hash(m.x, m.y) % FLOOR_VARIANTS}`).setOrigin(0).setDisplaySize(C, C);
+        if (t === 'difficult') this.add.image(px, py, 'brambles').setOrigin(0).setDisplaySize(C, C).setDepth(1);
+        if (t === 'low') this.add.image(px, py, hash(m.y, m.x) % 3 === 0 ? 'rocks' : 'crate').setOrigin(0).setDisplaySize(C, C).setDepth(2);
+        // Ombres portées des murs (lumière venant du haut à gauche de l'écran).
+        const band = 4 * k;
+        if (tile(sx, sy - 1) === 'wall') {
+          for (let i = 0; i < 4; i++) shadows.fillStyle(0x000000, 0.28 - i * 0.06).fillRect(px, py + i * band, C, band);
         }
-        if (tile(x - 1, y) === 'wall') {
-          for (let i = 0; i < 3; i++) shadows.fillStyle(0x000000, 0.22 - i * 0.06).fillRect(px + i * 4, py, 4, CELL);
+        if (tile(sx - 1, sy) === 'wall') {
+          for (let i = 0; i < 3; i++) shadows.fillStyle(0x000000, 0.22 - i * 0.06).fillRect(px + i * band, py, band, C);
         }
       }
     }
     // Cadre de la carte.
     const frame = this.add.graphics().setDepth(2);
-    frame.lineStyle(3, 0x5a4630).strokeRect(GRID_X - 2, GRID_Y - 2, map.width * CELL + 4, map.height * CELL + 4);
+    frame.lineStyle(3, 0x5a4630).strokeRect(this.gridX - 2, this.gridY - 2, this.gridW + 4, this.gridH + 4);
   }
 
   /** Pénombre, torches, braises et vignettage. */
   private drawAtmosphere(): void {
-    const { map } = this.state;
-    const w = map.width * CELL;
-    const h = map.height * CELL;
-    this.add.rectangle(GRID_X, GRID_Y, w, h, 0x0a0614, 0.32).setOrigin(0).setDepth(20);
-    const clip = this.make.graphics({}, false).fillRect(GRID_X, GRID_Y, w, h).createGeometryMask();
+    const w = this.gridW;
+    const h = this.gridH;
+    this.add.rectangle(this.gridX, this.gridY, w, h, 0x0a0614, 0.32).setOrigin(0).setDepth(20);
+    const clip = this.make.graphics({}, false).fillRect(this.gridX, this.gridY, w, h).createGeometryMask();
     for (const t of PROTOTYPE_ENCOUNTER.torches) {
       const c = this.cellCenter(t);
-      const light = this.add.image(c.x, c.y, 'light').setDisplaySize(360, 360).setBlendMode(Phaser.BlendModes.ADD).setDepth(21).setMask(clip);
+      const light = this.add.image(c.x, c.y, 'light').setDisplaySize(360 * this.k, 360 * this.k).setBlendMode(Phaser.BlendModes.ADD).setDepth(21).setMask(clip);
       this.tweens.add({
         targets: light,
         alpha: { from: 0.75, to: 1 },
@@ -199,7 +264,7 @@ export class BattleScene extends Phaser.Scene {
         repeat: -1,
         ease: 'Sine.easeInOut',
       });
-      this.add.image(c.x, c.y + 2, 'torch').setDepth(22);
+      this.add.image(c.x, c.y + 2, 'torch').setScale(this.k).setDepth(22);
       this.add.particles(c.x, c.y - 6, 'ember', {
         speedY: { min: -40, max: -15 },
         speedX: { min: -10, max: 10 },
@@ -211,7 +276,8 @@ export class BattleScene extends Phaser.Scene {
       }).setDepth(22);
     }
     // Vignettage sur les bords de la carte.
-    const vignette = this.textures.exists('vignette') ? this.textures.get('vignette') : this.textures.createCanvas('vignette', w, h)!;
+    if (this.textures.exists('vignette')) this.textures.remove('vignette');
+    const vignette = this.textures.createCanvas('vignette', w, h)!;
     if (vignette instanceof Phaser.Textures.CanvasTexture) {
       const ctx = vignette.getContext();
       ctx.clearRect(0, 0, w, h);
@@ -222,15 +288,16 @@ export class BattleScene extends Phaser.Scene {
       ctx.fillRect(0, 0, w, h);
       vignette.refresh();
     }
-    this.add.image(GRID_X, GRID_Y, 'vignette').setOrigin(0).setDepth(23);
+    this.add.image(this.gridX, this.gridY, 'vignette').setOrigin(0).setDepth(23);
   }
 
   private createUnitView(unit: Unit): void {
     const { x, y } = this.cellCenter(unit.pos);
-    const shadow = this.add.image(0, 16, 'shadow').setDisplaySize(50, 20);
-    const token = this.add.image(0, -2, unit.token).setDisplaySize(TOKEN, TOKEN);
+    const k = this.k;
+    const shadow = this.add.image(0, 16 * k, 'shadow').setDisplaySize(50 * k, 20 * k);
+    const token = this.add.image(0, -2 * k, unit.token).setDisplaySize(this.token, this.token);
     const hpBar = this.add.graphics();
-    const container = this.add.container(x, y, [shadow, token, hpBar]).setDepth(10 + unit.pos.y);
+    const container = this.add.container(x, y, [shadow, token, hpBar]).setDepth(10 + y / 1000);
     this.views.set(unit.id, { container, token, shadow, hpBar });
     // Respiration légère.
     this.tweens.add({
@@ -251,10 +318,11 @@ export class BattleScene extends Phaser.Scene {
     const g = view.hpBar;
     g.clear();
     if (!isAlive(unit)) return;
-    const w = 40;
+    const k = this.k;
+    const w = 40 * k;
     const ratio = unit.hp / unit.maxHp;
-    g.fillStyle(0x000000, 0.8).fillRoundedRect(-w / 2 - 1, 22, w + 2, 7, 2);
-    g.fillStyle(unit.faction === 'heroes' ? 0x5fc04a : 0xd8483a).fillRoundedRect(-w / 2, 23, w * ratio, 5, 2);
+    g.fillStyle(0x000000, 0.8).fillRoundedRect(-w / 2 - 1, 22 * k, w + 2, 7 * k, 2);
+    g.fillStyle(unit.faction === 'heroes' ? 0x5fc04a : 0xd8483a).fillRoundedRect(-w / 2, 23 * k, w * ratio, 5 * k, 2);
   }
 
   // ================================================================ interface
@@ -275,35 +343,39 @@ export class BattleScene extends Phaser.Scene {
     const hero = this.hero();
     const w = hero.weapons[0];
     const dmg = estimateDamage(hero, w);
+    const A = this.L.actionBar;
+    const touch = this.L.kind !== 'wide';
     this.actionBar = new ActionBar(
       this,
-      GRID_X,
-      GRID_Y + this.state.map.height * CELL + 12,
-      this.state.map.width * CELL,
-      GAME_HEIGHT - (GRID_Y + this.state.map.height * CELL + 12) - 12,
+      A.x,
+      A.y,
+      A.w,
+      A.h,
+      A.slot,
+      A.resources,
       [
         {
-          id: 'attack', icon: 'icon-attack', label: 'Attaque', hotkey: '1', cost: 'action',
-          onClick: () => this.flashHint('Cliquez sur un ennemi pour l’attaquer.'),
+          id: 'attack', icon: 'icon-attack', label: 'Attaque', hotkey: touch ? '' : '1', cost: 'action',
+          onClick: () => this.flashHint(touch ? 'Touchez un ennemi pour l’attaquer.' : 'Cliquez sur un ennemi pour l’attaquer.'),
           tooltip: [`${w.name}`, `${dmg.min}–${dmg.max} dégâts ${w.damageType}`, 'Cliquez sur un ennemi.'],
         },
         {
-          id: 'dash', icon: 'icon-dash', label: 'Foncer', hotkey: '2', cost: 'action',
+          id: 'dash', icon: 'icon-dash', label: 'Foncer', hotkey: touch ? '' : '2', cost: 'action',
           onClick: () => this.onDash(),
           tooltip: ['Foncer', `Action : +${hero.speed} cases de déplacement ce tour-ci.`],
         },
         {
-          id: 'disengage', icon: 'icon-disengage', label: 'Se désengager', hotkey: '3', cost: 'action',
+          id: 'disengage', icon: 'icon-disengage', label: 'Se désengager', hotkey: touch ? '' : '3', cost: 'action',
           onClick: () => this.onDisengage(),
           tooltip: ['Se désengager', 'Action : vos déplacements ne provoquent pas', 'd’attaque d’opportunité ce tour-ci.'],
         },
         {
-          id: 'secondWind', icon: 'icon-secondwind', label: 'Second souffle', hotkey: '4', cost: 'bonus',
+          id: 'secondWind', icon: 'icon-secondwind', label: 'Second souffle', hotkey: touch ? '' : '4', cost: 'bonus',
           onClick: () => this.onSecondWind(),
           tooltip: ['Second souffle', `Action bonus : récupère 1d10 + ${hero.level} PV.`, 'Une fois par combat.'],
         },
         {
-          id: 'endTurn', icon: 'icon-endturn', label: 'Fin du tour', hotkey: '␣', cost: 'none',
+          id: 'endTurn', icon: 'icon-endturn', label: 'Fin du tour', hotkey: touch ? '' : '␣', cost: 'none',
           onClick: () => this.onEndTurn(),
           tooltip: ['Fin du tour (Espace)'],
         },
@@ -322,6 +394,12 @@ export class BattleScene extends Phaser.Scene {
         ? ''
         : `Round ${this.state.round} · ${this.isPlayerTurn() ? 'à vous de jouer' : `tour de ${active.name}`}`,
     );
+    // Le texte ne doit pas passer sous les portraits d'initiative.
+    if (this.L.turnText.originX === 0) {
+      const I = this.L.initiative;
+      const room = I.rightX - this.state.order.length * I.size * 1.25 - this.L.turnText.x - 8;
+      this.turnText.setScale(Math.min(1, room / Math.max(1, this.turnText.width)));
+    }
     this.log.update(this.state.log);
     this.initiativeBar.update(this.state);
     for (const unit of this.state.units) this.drawHpBar(unit);
@@ -338,8 +416,8 @@ export class BattleScene extends Phaser.Scene {
     if (this.state.status === 'ongoing' && isAlive(active)) {
       const c = this.cellCenter(active.pos);
       const color = active.faction === 'heroes' ? 0xf0cf72 : 0xe0503c;
-      this.activeRing.lineStyle(3, color, 1).strokeCircle(c.x, c.y - 2, TOKEN / 2 + 5);
-      this.activeRing.lineStyle(8, color, 0.25).strokeCircle(c.x, c.y - 2, TOKEN / 2 + 8);
+      this.activeRing.lineStyle(3, color, 1).strokeCircle(c.x, c.y - 2, this.token / 2 + 5);
+      this.activeRing.lineStyle(8, color, 0.25).strokeCircle(c.x, c.y - 2, this.token / 2 + 8);
     }
     this.drawHighlights();
   }
@@ -353,16 +431,16 @@ export class BattleScene extends Phaser.Scene {
     this.reach = reachableFor(this.state, hero);
     for (const node of this.reach.values()) {
       if (node.cost === 0 || !node.canStop) continue;
-      const px = GRID_X + node.pos.x * CELL;
-      const py = GRID_Y + node.pos.y * CELL;
-      this.highlight.fillStyle(THEME.reachable, 0.16).fillRoundedRect(px + 3, py + 3, CELL - 6, CELL - 6, 6);
-      this.highlight.lineStyle(1, THEME.reachable, 0.35).strokeRoundedRect(px + 3, py + 3, CELL - 6, CELL - 6, 6);
+      const { x: px, y: py } = this.cellOrigin(node.pos);
+      const C = this.cell;
+      this.highlight.fillStyle(THEME.reachable, 0.16).fillRoundedRect(px + 3, py + 3, C - 6, C - 6, 6);
+      this.highlight.lineStyle(1, THEME.reachable, 0.35).strokeRoundedRect(px + 3, py + 3, C - 6, C - 6, 6);
     }
     if (hero.hasAction) {
       for (const enemy of this.state.units) {
         if (!canAttack(this.state, hero, enemy)) continue;
         const c = this.cellCenter(enemy.pos);
-        this.highlight.lineStyle(3, THEME.danger, 0.9).strokeCircle(c.x, c.y - 2, TOKEN / 2 + 5);
+        this.highlight.lineStyle(3, THEME.danger, 0.9).strokeCircle(c.x, c.y - 2, this.token / 2 + 5);
       }
     }
   }
@@ -377,15 +455,15 @@ export class BattleScene extends Phaser.Scene {
     this.pathLayer.moveTo(points[0].x, points[0].y);
     for (const pt of points.slice(1)) this.pathLayer.lineTo(pt.x, pt.y);
     this.pathLayer.strokePath();
-    for (const pt of points.slice(1, -1)) this.pathLayer.fillStyle(color, 0.9).fillCircle(pt.x, pt.y, 4);
+    for (const pt of points.slice(1, -1)) this.pathLayer.fillStyle(color, 0.9).fillCircle(pt.x, pt.y, 4 * this.k);
     const last = points[points.length - 1];
-    this.pathLayer.lineStyle(3, color, 1).strokeCircle(last.x, last.y, 12);
-    this.pathLayer.fillStyle(color, 0.3).fillCircle(last.x, last.y, 12);
+    this.pathLayer.lineStyle(3, color, 1).strokeCircle(last.x, last.y, 12 * this.k);
+    this.pathLayer.fillStyle(color, 0.3).fillCircle(last.x, last.y, 12 * this.k);
   }
 
   private flashHint(text: string): void {
     const t = this.add
-      .text(GRID_X + (this.state.map.width * CELL) / 2, GRID_Y + this.state.map.height * CELL - 30, text, textStyle(18, THEME.gold, { stroke: '#000', strokeThickness: 4 }))
+      .text(this.gridX + this.gridW / 2, this.gridY + this.gridH - fs(30), text, textStyle(18, THEME.gold, { stroke: '#000', strokeThickness: 4 }))
       .setOrigin(0.5)
       .setDepth(900);
     this.tweens.add({ targets: t, alpha: 0, delay: 1300, duration: 500, onComplete: () => t.destroy() });
@@ -399,9 +477,9 @@ export class BattleScene extends Phaser.Scene {
     this.lastTurnKey = key;
     const unit = activeUnit(this.state);
     const mine = unit.faction === 'heroes';
-    const cx = GRID_X + (this.state.map.width * CELL) / 2;
-    const cy = GRID_Y + (this.state.map.height * CELL) / 2;
-    const band = this.add.rectangle(cx, cy, this.state.map.width * CELL, 70, 0x000000, 0.55).setDepth(950).setAlpha(0);
+    const cx = this.gridX + this.gridW / 2;
+    const cy = this.gridY + this.gridH / 2;
+    const band = this.add.rectangle(cx, cy, this.gridW, fs(70), 0x000000, 0.55).setDepth(950).setAlpha(0);
     const t = this.add
       .text(cx, cy, mine ? 'À vous de jouer' : `Tour de ${unit.name}`, titleStyle(34, mine ? THEME.gold : THEME.red, { stroke: '#000', strokeThickness: 5 }))
       .setOrigin(0.5)
@@ -427,6 +505,18 @@ export class BattleScene extends Phaser.Scene {
     return best;
   }
 
+  /** Infobulle : au doigt, au-dessus du point touché pour ne pas être cachée. */
+  private showTip(pointer: Phaser.Input.Pointer, lines: (TooltipLine | string)[]): void {
+    const touch = pointer.wasTouch;
+    if (touch && this.pendingTap && this.canPlay()) {
+      const actionable = lines.some((l) => typeof l !== 'string' && /^Clic|^Se déplacer/.test(l.text));
+      if (actionable) lines = [...lines, { text: 'Touchez à nouveau pour confirmer', color: THEME.blue, bold: true }];
+    }
+    const capitalize = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+    const shown = lines.map((l) => (typeof l === 'string' || !touch ? l : { ...l, text: l.text.replace(/^Clic : (.*)$/, (_m, rest: string) => capitalize(rest)) }));
+    this.tooltip.show(pointer.x, pointer.y, shown, touch);
+  }
+
   private onHover(pointer: Phaser.Input.Pointer): void {
     const cell = this.pointerToCell(pointer);
     this.hoverRing.clear();
@@ -439,7 +529,7 @@ export class BattleScene extends Phaser.Scene {
 
     if (target && target.faction !== hero.faction) {
       const c = this.cellCenter(target.pos);
-      this.hoverRing.lineStyle(2, 0xffffff, 0.8).strokeCircle(c.x, c.y - 2, TOKEN / 2 + 3);
+      this.hoverRing.lineStyle(2, 0xffffff, 0.8).strokeCircle(c.x, c.y - 2, this.token / 2 + 3);
       const lines: TooltipLine[] = [
         { text: target.name, color: THEME.red, bold: true },
         { text: `PV ${target.hp}/${target.maxHp} · CA ${target.armorClass}`, color: THEME.textDim },
@@ -472,11 +562,11 @@ export class BattleScene extends Phaser.Scene {
         else lines.push({ text: 'Clic : attaquer', color: THEME.gold });
         if (threats.length > 0) lines.push({ text: `⚠ Attaque d’opportunité : ${threats.map((t) => t.name).join(', ')}`, color: THEME.red });
       }
-      this.tooltip.show(pointer.x, pointer.y, lines);
+      this.showTip(pointer, lines);
       return;
     }
     if (target) {
-      this.tooltip.show(pointer.x, pointer.y, [
+      this.showTip(pointer, [
         { text: target.name, color: THEME.gold, bold: true },
         { text: `PV ${target.hp}/${target.maxHp} · CA ${target.armorClass}`, color: THEME.textDim },
       ]);
@@ -497,11 +587,11 @@ export class BattleScene extends Phaser.Scene {
         lines.push({ text: `⚠ Attaque d’opportunité : ${threats.map((t) => t.name).join(', ')}`, color: THEME.red });
         lines.push({ text: 'Astuce : Se désengager (3) l’évite.', color: THEME.textDim });
       }
-      this.tooltip.show(pointer.x, pointer.y, lines);
+      this.showTip(pointer, lines);
     } else if (terrain === 'low') {
-      this.tooltip.show(pointer.x, pointer.y, [{ text: 'Obstacle bas', color: THEME.gold }, { text: 'Couvert partiel contre les tirs.', color: THEME.textDim }]);
+      this.showTip(pointer, [{ text: 'Obstacle bas', color: THEME.gold }, { text: 'Couvert partiel contre les tirs.', color: THEME.textDim }]);
     } else if (terrain === 'difficult') {
-      this.tooltip.show(pointer.x, pointer.y, [{ text: 'Broussailles', color: THEME.gold }, { text: 'Terrain difficile : 2 cases de déplacement.', color: THEME.textDim }]);
+      this.showTip(pointer, [{ text: 'Broussailles', color: THEME.gold }, { text: 'Terrain difficile : 2 cases de déplacement.', color: THEME.textDim }]);
     } else {
       this.tooltip.hide();
     }
@@ -509,6 +599,23 @@ export class BattleScene extends Phaser.Scene {
 
   private async onClick(pointer: Phaser.Input.Pointer): Promise<void> {
     const cell = this.pointerToCell(pointer);
+    if (pointer.wasTouch) {
+      // Premier toucher : aperçu (chemin, chance de toucher). Second toucher sur la même case : on agit.
+      if (!cell) {
+        this.pendingTap = null;
+        this.tooltip.hide();
+        this.hoverRing.clear();
+        if (this.canPlay()) this.pathLayer.clear();
+        return;
+      }
+      const key = posKey(cell);
+      if (this.pendingTap !== key) {
+        this.pendingTap = key;
+        this.onHover(pointer);
+        return;
+      }
+      this.pendingTap = null;
+    }
     if (!cell || !this.canPlay()) return;
     const hero = activeUnit(this.state);
     const target = unitAt(this.state, cell);
@@ -538,6 +645,7 @@ export class BattleScene extends Phaser.Scene {
   /** Exécute une action du joueur en bloquant l'interface pendant l'animation. */
   private async act(fn: () => Promise<void>): Promise<void> {
     this.busy = true;
+    this.pendingTap = null;
     this.tooltip.hide();
     this.hoverRing.clear();
     this.refresh();
@@ -644,10 +752,10 @@ export class BattleScene extends Phaser.Scene {
     for (const ev of events) {
       if (ev.type === 'step') {
         const c = this.cellCenter(ev.pos);
-        view.container.setDepth(10 + ev.pos.y);
+        view.container.setDepth(10 + c.y / 1000);
         await Promise.all([
           this.tweenTo(view.container, { x: c.x, y: c.y }, STEP_MS, 'Linear'),
-          this.tweenTo(view.token, { y: -8 }, STEP_MS / 2).then(() => this.tweenTo(view.token, { y: -2 }, STEP_MS / 2)),
+          this.tweenTo(view.token, { y: -8 * this.k }, STEP_MS / 2).then(() => this.tweenTo(view.token, { y: -2 * this.k }, STEP_MS / 2)),
         ]);
       } else {
         this.refresh();
@@ -721,10 +829,11 @@ export class BattleScene extends Phaser.Scene {
     const color = r.critical ? THEME.gold : r.hit ? THEME.green : THEME.red;
     const label = this.add.text(0, 0, text, textStyle(16, color, { fontStyle: 'bold' })).setOrigin(0.5);
     const bg = this.add.graphics();
-    bg.fillStyle(0x0d0a08, 0.92).fillRoundedRect(-label.width / 2 - 10, -14, label.width + 20, 28, 8);
-    bg.lineStyle(1.5, Phaser.Display.Color.HexStringToColor(color).color, 0.8).strokeRoundedRect(-label.width / 2 - 10, -14, label.width + 20, 28, 8);
-    const x = Phaser.Math.Clamp(view.container.x, GRID_X + label.width / 2 + 12, GRID_X + this.state.map.width * CELL - label.width / 2 - 12);
-    const y = Math.max(GRID_Y + 18, view.container.y - 48);
+    const bh = label.height + 8;
+    bg.fillStyle(0x0d0a08, 0.92).fillRoundedRect(-label.width / 2 - 10, -bh / 2, label.width + 20, bh, 8);
+    bg.lineStyle(1.5, Phaser.Display.Color.HexStringToColor(color).color, 0.8).strokeRoundedRect(-label.width / 2 - 10, -bh / 2, label.width + 20, bh, 8);
+    const x = Phaser.Math.Clamp(view.container.x, this.gridX + label.width / 2 + 12, this.gridX + this.gridW - label.width / 2 - 12);
+    const y = Math.max(this.gridY + fs(18), view.container.y - 48 * this.k);
     const c = this.add.container(x, y + 8, [bg, label]).setDepth(980).setAlpha(0);
     this.tweens.add({ targets: c, alpha: 1, y, duration: 160 });
     this.tweens.add({ targets: c, alpha: 0, delay: 1500, duration: 300, onComplete: () => c.destroy() });
@@ -790,18 +899,20 @@ export class BattleScene extends Phaser.Scene {
     const victory = this.state.status === 'victory';
     const hero = this.hero();
     this.time.delayedCall(700, () => {
-      const cx = GRID_X + (this.state.map.width * CELL) / 2;
-      const cy = GRID_Y + (this.state.map.height * CELL) / 2;
-      const shade = this.add.rectangle(cx, cy, this.state.map.width * CELL, this.state.map.height * CELL, 0x000000, 0.65).setDepth(1500).setAlpha(0);
+      const cx = this.gridX + this.gridW / 2;
+      const cy = this.gridY + this.gridH / 2;
+      const shade = this.add.rectangle(cx, cy, this.gridW, this.gridH, 0x000000, 0.65).setDepth(1500).setAlpha(0);
+      // Le cadre est dessiné à la taille de référence puis agrandi avec les textes.
+      const z = this.L.fontScale;
       const box = this.add.container(cx, cy).setDepth(1501).setAlpha(0);
-      const panel = drawPanel(this, -230, -130, 460, 260);
+      const panel = drawPanel(this, -230 * z, -130 * z, 460 * z, 260 * z);
       box.add(panel);
-      box.add(this.add.text(0, -84, victory ? 'Victoire' : 'Défaite', titleStyle(54, victory ? THEME.gold : THEME.red, { stroke: '#000', strokeThickness: 4 })).setOrigin(0.5));
+      box.add(this.add.text(0, -84 * z, victory ? 'Victoire' : 'Défaite', titleStyle(54, victory ? THEME.gold : THEME.red, { stroke: '#000', strokeThickness: 4 })).setOrigin(0.5));
       box.add(
         this.add
           .text(
             0,
-            -18,
+            -18 * z,
             victory
               ? `Les gobelins sont vaincus en ${this.state.round} round${this.state.round > 1 ? 's' : ''}.\n${hero.name} termine avec ${hero.hp} PV sur ${hero.maxHp}.`
               : `${hero.name} est tombée au round ${this.state.round}.\nLa Marche attendra sa revanche…`,
@@ -812,22 +923,27 @@ export class BattleScene extends Phaser.Scene {
       const btn = this.add.graphics();
       const drawBtn = (hover: boolean) => {
         btn.clear();
-        btn.fillStyle(hover ? 0xf3e4bf : THEME.parchment).fillRoundedRect(-100, 46, 200, 48, 8);
-        btn.lineStyle(2, 0x6b5536).strokeRoundedRect(-100, 46, 200, 48, 8);
+        btn.fillStyle(hover ? 0xf3e4bf : THEME.parchment).fillRoundedRect(-100 * z, 46 * z, 200 * z, 48 * z, 8);
+        btn.lineStyle(2, 0x6b5536).strokeRoundedRect(-100 * z, 46 * z, 200 * z, 48 * z, 8);
       };
       drawBtn(false);
       box.add(btn);
-      box.add(this.add.text(0, 70, 'Rejouer', titleStyle(22, THEME.ink, { fontStyle: 'bold' })).setOrigin(0.5));
-      const zone = this.add.zone(cx, cy + 70, 200, 48).setInteractive({ useHandCursor: true }).setDepth(1502);
+      box.add(this.add.text(0, 70 * z, 'Rejouer', titleStyle(22, THEME.ink, { fontStyle: 'bold' })).setOrigin(0.5));
+      const zone = this.add.zone(cx, cy + 70 * z, 200 * z, 48 * z).setInteractive({ useHandCursor: true }).setDepth(1502);
+      const replay = () => {
+        session.state = null;
+        session.rng = null;
+        this.scene.restart();
+      };
       zone.on('pointerover', () => drawBtn(true));
       zone.on('pointerout', () => drawBtn(false));
       zone.on('pointerdown', () => {
         this.cameras.main.fadeOut(300, 0, 0, 0);
-        this.cameras.main.once('camerafadeoutcomplete', () => this.scene.restart());
+        this.cameras.main.once('camerafadeoutcomplete', replay);
       });
-      this.input.keyboard?.once('keydown-ENTER', () => this.scene.restart());
+      this.input.keyboard?.once('keydown-ENTER', replay);
       this.tweens.add({ targets: [shade, box], alpha: 1, duration: 400 });
-      if (victory) this.burst({ x: cx, y: cy - 84 }, 0xf0cf72, 40);
+      if (victory) this.burst({ x: cx, y: cy - 84 * z }, 0xf0cf72, 40);
     });
   }
 }

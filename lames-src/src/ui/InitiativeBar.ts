@@ -10,13 +10,14 @@ export class InitiativeBar {
     private scene: Phaser.Scene,
     private rightX: number,
     private y: number,
+    private size = 46,
   ) {}
 
   update(state: CombatState): void {
     for (const o of this.items) o.destroy();
     this.items = [];
-    const size = 46;
-    const gap = 12;
+    const size = this.size;
+    const gap = Math.round(size / 4);
     const n = state.order.length;
     let x = this.rightX - n * (size + gap) + gap;
     state.order.forEach((id, i) => {

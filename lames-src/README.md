@@ -22,6 +22,10 @@ npm run dev      # puis ouvrir http://localhost:5173
 | Foncer / Se désengager / Second souffle | touches 2 / 3 / 4, ou la barre d'actions |
 | Fin du tour | Espace |
 
+Sur téléphone : touchez une case ou un ennemi pour voir l'aperçu (chemin, chance de toucher),
+puis touchez à nouveau pour confirmer. Le jeu s'adapte à l'écran : en portrait, le plateau est pivoté
+pour avoir des cases plus grandes ; tourner le téléphone ne fait pas perdre la partie.
+
 Ajouter `?graine=42` à l'adresse rejoue toujours la même partie (dés identiques).
 
 ## Tester

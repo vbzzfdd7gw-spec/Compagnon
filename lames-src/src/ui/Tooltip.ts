@@ -18,7 +18,8 @@ export class Tooltip {
     this.container = scene.add.container(0, 0, [this.bg]).setDepth(1000).setVisible(false);
   }
 
-  show(x: number, y: number, lines: (TooltipLine | string)[]): void {
+  /** `above` : place l'infobulle au-dessus du point (pour ne pas être cachée par le doigt). */
+  show(x: number, y: number, lines: (TooltipLine | string)[], above = false): void {
     for (const t of this.texts) t.destroy();
     this.texts = [];
     let cy = 8;
@@ -38,8 +39,12 @@ export class Tooltip {
     this.bg.lineStyle(1.5, THEME.parchmentDark).strokeRoundedRect(0, 0, width, height, 6);
     const sw = this.scene.scale.width;
     const sh = this.scene.scale.height;
-    const px = x + 20 + width > sw ? x - width - 12 : x + 20;
-    const py = Math.min(y + 16, sh - height - 4);
+    let px = x + 20 + width > sw ? x - width - 12 : x + 20;
+    let py = Math.min(y + 16, sh - height - 4);
+    if (above) {
+      px = Math.min(Math.max(4, x - width / 2), sw - width - 4);
+      py = y - height - 40 >= 4 ? y - height - 40 : Math.min(y + 50, sh - height - 4);
+    }
     this.container.setPosition(px, py).setVisible(true);
   }
 

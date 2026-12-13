@@ -9,6 +9,7 @@ import iconDisengage from '../assets/icon-disengage.svg?url';
 import iconSecondWind from '../assets/icon-secondwind.svg?url';
 import iconEndTurn from '../assets/icon-endturn.svg?url';
 
+/** Taille des textures générées ; l'affichage les met à l'échelle de la case. */
 export const CELL = 52;
 export const FLOOR_VARIANTS = 6;
 
