@@ -184,6 +184,7 @@ body:not([data-mode=world]) #help,body:not([data-mode=world]) #place{display:non
 #title .logo{font-size:44px}#title .btns{margin-bottom:3vh;grid-auto-flow:column;width:min(560px,92vw)}#title .btns button{padding:9px}#bmenu{grid-template-columns:repeat(4,1fr);padding:7px}#bmenu button{min-height:44px;font-size:16px;padding:6px 9px}#meBox{bottom:150px}}
 @media (prefers-reduced-motion:reduce){#title .logo,#credits h1{font-family:"Pixelify Sans",var(--f)}
 #title .logo{animation:none}}
+canvas.charge{border-radius:50%;background:radial-gradient(circle,rgba(120,90,160,.28),transparent 62%);animation:charge 1s ease-in-out infinite alternate}@keyframes charge{to{opacity:.35}}
 </style>
 </head><body>
 <canvas id="cv"></canvas>
@@ -222,6 +223,10 @@ body:not([data-mode=world]) #help,body:not([data-mode=world]) #place{display:non
 <script src="js/data.js"></script>
 <script src="js/monstres.js"></script>
 <script src="js/monstres2.js"></script>
+<script src="js/vendor/three.js"></script>
+<script src="js/moteur3d.js"></script>
+<script src="js/modeles3d.js"></script>
+<script src="js/rendu3d.js"></script>
 <script src="js/decor.js"></script>
 <script src="js/cartes.js"></script>
 <script src="js/son.js"></script>
