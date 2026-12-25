@@ -1,0 +1,17 @@
+{
+ "name": "Familiers — Les Contrées de Val-Lumière",
+ "short_name": "Familiers",
+ "lang": "fr",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "any",
+ "background_color": "#14102a",
+ "theme_color": "#14102a",
+ "description": "Jeu de rôle et d'aventure : apprivoise 67 créatures, rallume les Lanternes et ramène l'aube.",
+ "icons": [
+  {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"},
+  {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+ ]
+}

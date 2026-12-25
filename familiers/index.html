@@ -1,0 +1,237 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Familiers">
+<meta name="theme-color" content="#14102a">
+<title>Familiers — Les Contrées de Val-Lumière</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Pixelify+Sans:wght@700&display=swap">
+<style>
+/* Plein écran : le canvas occupe tout ; dialogues, menus et manette flottent au-dessus en HTML. */
+:root{
+  --ink:#1d1630; --paper:#fbf6e9; --paper2:#efe6cf; --edge:#2b2140; --gold:#f6c64a; --red:#e2504a;
+  --hp-g:#4fd16a; --hp-y:#f2c43a; --hp-r:#ec4f4a;
+  --f:"Fredoka","Trebuchet MS",system-ui,sans-serif;
+  color-scheme:dark;
+}
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#14102a;overscroll-behavior:none}
+body{font-weight:500;font-family:var(--f);color:var(--ink);-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;touch-action:none}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block;image-rendering:pixelated}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;padding:0}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+
+/* Boîte façon parchemin à bord épais */
+.box{background:linear-gradient(180deg,var(--paper),var(--paper2));border:3px solid var(--edge);border-radius:12px;
+  box-shadow:inset 0 0 0 3px #fff8e6,inset 0 0 0 5px #c9b98f,0 6px 0 rgba(0,0,0,.35)}
+
+/* Dialogue */
+#dlg{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px) + var(--padH,0px));
+  width:min(720px,calc(100% - 20px));min-height:96px;padding:16px 20px 18px;font-size:clamp(17px,2.6vw,22px);line-height:1.35;z-index:20}
+#dlg .who{position:absolute;top:-17px;left:16px;background:var(--edge);color:#fff;padding:3px 12px 4px;border-radius:8px;font-size:15px;letter-spacing:.04em}
+#dlg .nxt{position:absolute;right:14px;bottom:8px;color:var(--red);font-size:16px;animation:bob .7s infinite alternate}
+@keyframes bob{to{transform:translateY(3px)}}
+
+/* Liste / menu générique */
+#menu{position:fixed;z-index:30;right:max(10px,env(safe-area-inset-right,0px));top:calc(10px + env(safe-area-inset-top,0px));
+  width:min(420px,calc(100% - 20px));max-height:calc(100% - 20px - var(--padH,0px));display:flex;flex-direction:column;padding:12px}
+#menu.center{left:50%;right:auto;transform:translateX(-50%)}
+#menu h3{margin:2px 6px 10px;font-size:20px;font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#menu h3 small{font-size:14px;font-weight:500;color:#6a5a7a}
+#menu .list{overflow:auto;display:grid;gap:6px;padding:2px}
+#menu .it{display:flex;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:9px;border:2px solid transparent;font-size:18px;min-height:46px}
+#menu .it.sel{border-color:var(--edge);background:#fff;box-shadow:0 3px 0 #c9b98f}
+#menu .it.sel::before{content:"▶";color:var(--red);font-size:13px;margin-right:-2px}
+#menu .it[disabled]{opacity:.45}
+#menu .it .grow{flex:1;min-width:0}
+#menu .it .sub{display:block;font-size:14px;color:#6a5a7a;margin-top:1px}
+#menu .it .rt{font-size:15px;color:#4a3a5a;white-space:nowrap}
+#menu .it canvas{flex:none;margin:-6px -2px}
+#menu .desc{margin:10px 6px 2px;font-size:15px;color:#4a3a5a;min-height:20px}
+.hpbar{height:8px;border-radius:5px;background:#3a2e48;border:2px solid var(--edge);overflow:hidden;margin-top:4px}
+.hpbar i{display:block;height:100%;background:var(--hp-g);border-radius:2px;transition:width .5s ease,background .3s}
+.tchip{display:inline-block;color:#fff;font-size:12px;padding:1px 7px;border-radius:6px;border:2px solid rgba(0,0,0,.25);vertical-align:2px;text-shadow:0 1px 0 rgba(0,0,0,.35)}
+
+/* Combat : fiches des familiers */
+.mbox{position:fixed;z-index:15;width:min(300px,46vw);padding:8px 12px 10px;font-size:18px;transition:transform .4s cubic-bezier(.2,1.3,.4,1),opacity .3s}
+.mbox .nm{display:flex;justify-content:space-between;align-items:baseline;font-weight:700;gap:6px}
+.mbox .nm span:last-child{font-size:15px;font-weight:600}
+.mbox .hpl{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;margin-top:3px}
+.mbox .hpl .hpbar{flex:1;margin:0;height:10px}
+.mbox .num{text-align:right;font-size:15px;margin-top:2px}
+.mbox .xp{height:5px;background:#3a2e48;border-radius:3px;margin-top:4px;overflow:hidden}
+.mbox .xp i{display:block;height:100%;background:#58b8ff;transition:width .6s}
+#foeBox{left:max(10px,env(safe-area-inset-left,0px));top:calc(12px + env(safe-area-inset-top,0px))}
+#meBox{right:max(10px,env(safe-area-inset-right,0px));bottom:calc(224px + env(safe-area-inset-bottom,0px))}
+.mbox.off-l{transform:translateX(-130%);opacity:0}
+.mbox.off-r{transform:translateX(130%);opacity:0}
+.caught{display:inline-block;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#7fdcff 40%,#3a7ad8);border:2px solid var(--edge);vertical-align:-1px;margin-left:4px}
+
+/* Combat : menu d'actions */
+#bmenu{position:fixed;z-index:21;left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom,0px) + var(--padH,0px));
+  width:min(720px,calc(100% - 20px));padding:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#bmenu button{padding:12px 12px;border-radius:10px;font-size:19px;font-weight:600;text-align:left;border:3px solid var(--edge);background:#fff;box-shadow:0 4px 0 var(--edge);min-height:52px;display:flex;flex-direction:column;justify-content:center}
+#bmenu button.sel{transform:translateY(-2px);box-shadow:0 6px 0 var(--edge),0 0 0 3px var(--gold)}
+#bmenu button small{font-size:13px;font-weight:500;opacity:.85}
+#bmenu .act-fight{background:#ffdfd6}#bmenu .act-bag{background:#fff1c6}#bmenu .act-team{background:#d8f3d0}#bmenu .act-run{background:#dbe7ff}
+#bmenu .mv{color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.35)}
+#bmenu .bt{grid-column:1/-1;font-size:18px;font-weight:600;padding:0 4px 2px}
+#bmenu .bt{display:flex;justify-content:space-between;align-items:center;min-height:26px}
+#bmenu .bt button.back{min-height:28px;padding:2px 14px;font-size:15px;box-shadow:0 2px 0 var(--edge);background:#eee;border-width:2px}
+
+/* Écran titre */
+#title{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:calc(8vh + env(safe-area-inset-top,0px));pointer-events:none}
+#title .logo,#credits h1{font-family:"Pixelify Sans",var(--f)}
+#title .logo{font-size:clamp(54px,13vw,120px);font-weight:700;letter-spacing:.02em;line-height:.95;color:#ffd84a;
+  -webkit-text-stroke:3px #2b1a40;paint-order:stroke fill;text-shadow:0 5px 0 #c2541e,0 10px 0 #2b1a40,0 18px 30px rgba(0,0,0,.45);animation:float 3s ease-in-out infinite}
+#title .subt{margin-top:18px;font-size:clamp(17px,3.4vw,26px);color:#fff;text-shadow:0 2px 0 #2b1a40,0 0 12px rgba(0,0,0,.6);letter-spacing:.06em}
+#title .btns{margin-top:auto;margin-bottom:calc(10vh + env(safe-area-inset-bottom,0px));display:grid;gap:12px;pointer-events:auto;width:min(320px,80vw)}
+#title .btns button{font-size:22px;font-weight:700;padding:14px;border-radius:14px;border:3px solid var(--edge);background:var(--paper);box-shadow:0 5px 0 var(--edge)}
+#title .btns button.sel{background:#ffd84a;transform:translateY(-2px);box-shadow:0 7px 0 var(--edge)}
+#title .press{color:#fff;font-size:18px;text-align:center;text-shadow:0 2px 0 #000;animation:blink 1.2s steps(2) infinite}
+@keyframes blink{50%{opacity:0}}
+@keyframes float{50%{transform:translateY(-8px) rotate(-1deg)}}
+
+/* Saisie du nom */
+#nameBox{position:fixed;z-index:45;left:50%;top:40%;transform:translate(-50%,-50%);width:min(380px,90vw);padding:18px;display:grid;gap:12px;font-size:19px}
+#nameBox input{font:inherit;font-size:24px;padding:10px 12px;border:3px solid var(--edge);border-radius:10px;background:#fff;color:var(--ink);text-align:center}
+#nameBox button{font-size:20px;font-weight:700;padding:12px;border-radius:10px;border:3px solid var(--edge);background:#ffd84a;box-shadow:0 4px 0 var(--edge)}
+
+/* Manette tactile */
+#pad{position:fixed;inset:auto 0 0 0;z-index:25;height:var(--padH);pointer-events:none;display:none}
+body.touch #pad{display:block}
+#dpad{position:absolute;left:max(18px,env(safe-area-inset-left,0px));bottom:calc(18px + env(safe-area-inset-bottom,0px));width:150px;height:150px;pointer-events:auto;touch-action:none}
+#dpad div{position:absolute;width:52px;height:52px;background:rgba(30,22,50,.55);border:2px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;backdrop-filter:blur(4px)}
+#dpad .u{left:49px;top:0;border-radius:12px 12px 4px 4px}#dpad .d{left:49px;bottom:0;border-radius:4px 4px 12px 12px}
+#dpad .l{left:0;top:49px;border-radius:12px 4px 4px 12px}#dpad .r{right:0;top:49px;border-radius:4px 12px 12px 4px}
+#dpad .c{left:49px;top:49px;border-radius:4px;border-color:transparent}
+#dpad div.on{background:rgba(246,198,74,.75)}
+.pb{position:absolute;pointer-events:auto;border-radius:50%;width:66px;height:66px;font-size:24px;font-weight:700;color:#fff;border:3px solid rgba(255,255,255,.5);display:flex;align-items:center;justify-content:center;backdrop-filter:blur(4px);touch-action:none}
+#bA{right:max(20px,env(safe-area-inset-right,0px));bottom:calc(74px + env(safe-area-inset-bottom,0px));background:rgba(226,80,74,.75)}
+#bB{right:calc(max(20px,env(safe-area-inset-right,0px)) + 78px);bottom:calc(30px + env(safe-area-inset-bottom,0px));background:rgba(70,90,200,.7)}
+#bM{right:calc(max(20px,env(safe-area-inset-right,0px)) + 20px);bottom:calc(6px + env(safe-area-inset-bottom,0px));width:44px;height:30px;border-radius:15px;font-size:16px;background:rgba(30,22,50,.65)}
+.pb.on{filter:brightness(1.35);transform:scale(.94)}
+
+/* Bandeau d'aide clavier + infos lieu */
+#place{position:fixed;z-index:12;left:50%;top:calc(14px + env(safe-area-inset-top,0px));transform:translate(-50%,-160%);padding:8px 22px;font-size:19px;font-weight:700;transition:transform .5s cubic-bezier(.2,1.3,.4,1)}
+#place.on{transform:translate(-50%,0)}
+#help{position:fixed;z-index:11;left:12px;bottom:10px;color:rgba(255,255,255,.75);font-size:14px;text-shadow:0 1px 2px #000}
+body.touch #help{display:none}
+#toast{position:fixed;z-index:50;left:50%;top:30%;transform:translate(-50%,-50%) scale(.6);opacity:0;padding:12px 22px;font-size:20px;font-weight:700;transition:.3s}
+#toast.on{opacity:1;transform:translate(-50%,-50%) scale(1)}
+
+/* Portrait dans les dialogues */
+#dlg.hasface{padding-left:124px;min-height:112px}
+#dlg .face{position:absolute;left:12px;bottom:12px;width:98px;height:98px;border-radius:10px;border:3px solid var(--edge);background:linear-gradient(180deg,#a9dcf0,#e9f6d8);overflow:hidden;display:flex;align-items:center;justify-content:center}
+#dlg .face canvas{width:92px!important;height:92px!important}
+#dlg.hasface .who{left:124px}
+/* Quête et flammes */
+#goal{position:fixed;z-index:10;left:max(10px,env(safe-area-inset-left,0px));top:calc(10px + env(safe-area-inset-top,0px));max-width:min(330px,calc(100% - 20px));display:flex;gap:10px;align-items:center;padding:7px 12px;border-radius:12px;background:rgba(24,16,44,.74);color:#fff;font-size:15px;line-height:1.2;border:2px solid rgba(255,255,255,.18);pointer-events:none}
+#goal .fl{display:grid;grid-template-columns:1fr 1fr;gap:3px;flex:none}
+#goal i{width:10px;height:12px;border-radius:50% 50% 50% 50%/65% 65% 35% 35%;background:#4c4365;border:1px solid #17102a}
+#goal i.on{box-shadow:0 0 7px currentColor;background:currentColor}
+#goal i:nth-child(1){color:#7ee06a}#goal i:nth-child(2){color:#5ab8ff}#goal i:nth-child(3){color:#ff7a4a}#goal i:nth-child(4){color:#e4f6ff}
+#place{top:calc(64px + env(safe-area-inset-top,0px));transform:translate(-50%,-420%)}
+/* Fiches, carnet */
+.or{color:#d99a10}
+.txt2{margin:4px 8px 8px;font-size:15.5px;line-height:1.35;color:#4a3a5a}
+.fiche{display:flex;gap:12px;align-items:center;padding:4px 6px 8px}.fiche.big{justify-content:center}
+.fiche .art{border-radius:12px;border:3px solid var(--edge);background:radial-gradient(circle at 50% 35%,#fffbe8,#bfe3d8 60%,#8cc2c0);flex:none;line-height:0}
+.fiche .col{flex:1;min-width:0}.fiche p{margin:0 0 6px}.fiche small{font-size:13px;color:#6a5a7a}
+.st{display:grid;grid-template-columns:58px 1fr 34px;gap:6px;align-items:center;font-size:14px;margin:2px 0}.st .hpbar{margin:0}.st b{text-align:right}
+#menu.grid{width:min(760px,calc(100% - 20px))}
+#menu.grid .list{grid-template-columns:repeat(auto-fill,minmax(108px,1fr))}
+#menu.grid .it{flex-direction:column;gap:2px;text-align:center;font-size:14.5px;padding:8px 4px;background:rgba(255,255,255,.4)}
+#menu.grid .it.sel::before{display:none}#menu.grid .it.sel{background:#fff}
+#menu.grid .it .grow{width:100%}#menu.grid .it small{color:#8a7a9a;font-size:12px}
+.inc{width:58px;height:58px;display:grid;place-items:center;font-size:30px;color:#b9a98a}
+#menu .it .sub{overflow:hidden;text-overflow:ellipsis}
+#menu{overflow:auto}#menu .list{grid-auto-rows:max-content}#menu:has(.fiche) .list{flex:none}#menu .hpbar{display:block}#menu:not(:has(.fiche)) .list{min-height:0}
+/* Combat */
+.mbox .ty{display:inline-flex;gap:3px}.mbox .ty i{width:12px;height:12px;border-radius:4px;border:2px solid var(--edge)}
+.mbox .stt:empty{display:none}
+.reste{display:flex;gap:4px;margin-top:6px}.reste i{width:11px;height:13px;clip-path:polygon(50% 0,100% 35%,80% 100%,20% 100%,0 35%);background:#3a9be0}.reste i.ko{background:#a99f92}
+body[data-mode=battle] #pad,body[data-mode=evo] #pad,body[data-mode=title] #pad{display:none!important}
+body{--padH:0px}body.touch{--padH:186px}
+@media (orientation:landscape){body.touch{--padH:0px}body.touch[data-mode=world] #dlg{width:min(720px,calc(100% - 370px))}}
+body[data-mode=battle],body[data-mode=evo],body[data-mode=title]{--padH:0px!important}
+body:not([data-mode=world]) #help,body:not([data-mode=world]) #place{display:none}
+#bmenu button:disabled{opacity:.45}
+/* Choix en cartes */
+#cards{position:fixed;inset:0;z-index:42;background:rgba(16,10,34,.72);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:16px}
+#cards h2{margin:0;color:#fff;font-size:clamp(22px,4.6vw,36px);text-shadow:0 3px 0 #2b1a40;text-align:center}
+#cards .row{display:flex;gap:12px;width:min(780px,100%);justify-content:center}
+#cards .card{flex:1 1 0;min-width:0;max-width:230px;padding:12px 8px;display:flex;flex-direction:column;align-items:center;gap:8px;transition:transform .2s;opacity:.75}
+#cards .card.sel{transform:translateY(-10px) scale(1.04);opacity:1;border-color:var(--gold)}
+#cards .card canvas{max-width:100%;height:auto!important;aspect-ratio:1}
+#cards .card b{display:block;font-size:19px}#cards .card small{display:block;margin-top:6px;font-size:14px;line-height:1.25;color:#5a4a6a}
+#cards .go{font-size:21px;font-weight:700;padding:12px 38px;border-radius:12px;border:3px solid var(--edge);background:#ffd84a;box-shadow:0 5px 0 var(--edge)}
+/* Générique */
+#credits{position:fixed;inset:0;z-index:60;color:#fff;text-align:center;overflow:hidden;display:flex;justify-content:center;background:radial-gradient(circle at 50% 100%,#5a3a7a,#14102a 65%)}
+#credits .roll{font-size:20px;line-height:1.5;animation:roll 16s linear forwards;padding:0 16px}
+#credits h1{font-size:clamp(46px,11vw,96px);margin:0;color:#ffd84a;text-shadow:0 5px 0 #c2541e}
+#credits .cr{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:18px auto;max-width:520px}#credits .mini{font-size:16px;opacity:.8}
+@keyframes roll{from{transform:translateY(100vh)}to{transform:translateY(12vh)}}
+@media (max-width:520px){#cards .card small{display:none}#cards .row{gap:8px}.mbox{font-size:16px}.fiche .art canvas{width:112px!important;height:112px!important}.fiche.big .art canvas{width:200px!important;height:200px!important}#dlg.hasface{padding-left:102px}#dlg .face{width:78px;height:78px}#dlg .face canvas{width:72px!important;height:72px!important}#dlg.hasface .who{left:102px}}
+@media (max-height:480px){#title{padding-top:2vh}#title .logo,#credits h1{font-family:"Pixelify Sans",var(--f)}
+#title .logo{font-size:44px}#title .btns{margin-bottom:3vh;grid-auto-flow:column;width:min(560px,92vw)}#title .btns button{padding:9px}#bmenu{grid-template-columns:repeat(4,1fr);padding:7px}#bmenu button{min-height:44px;font-size:16px;padding:6px 9px}#meBox{bottom:150px}}
+@media (prefers-reduced-motion:reduce){#title .logo,#credits h1{font-family:"Pixelify Sans",var(--f)}
+#title .logo{animation:none}}
+</style>
+</head><body>
+<canvas id="cv"></canvas>
+
+<div id="title">
+  <div class="logo">FAMILIERS</div>
+  <div class="subt">Les Contrées de Val-Lumière</div>
+  <div class="btns" id="titleBtns"></div>
+</div>
+
+<div id="nameBox" class="box" hidden>
+  <label for="nameIn">Comment t’appelles-tu, futur Veilleur ?</label>
+  <input id="nameIn" maxlength="10" autocomplete="off" value="Alix">
+  <button id="nameOk">En route !</button>
+</div>
+
+<div id="place" class="box"></div>
+<div id="foeBox" class="box mbox off-l" hidden></div>
+<div id="meBox" class="box mbox off-r" hidden></div>
+<div id="bmenu" class="box" hidden></div>
+<div id="dlg" class="box" hidden><span class="face" hidden></span><span class="who" hidden></span><span class="txt"></span><span class="nxt" hidden>▼</span></div>
+<div id="menu" class="box" hidden></div>
+<div id="toast" class="box"></div>
+<div id="goal" hidden><div class="fl"><i></i><i></i><i></i><i></i></div><span></span></div>
+<div id="cards" hidden></div>
+<div id="credits" hidden></div>
+<div id="help">Flèches/ZQSD : se déplacer · Espace/Entrée : A · Échap/X : B · M : menu</div>
+
+<div id="pad">
+  <div id="dpad"><div class="u">▲</div><div class="l">◀</div><div class="c"></div><div class="r">▶</div><div class="d">▼</div></div>
+  <button class="pb" id="bB">B</button>
+  <button class="pb" id="bA">A</button>
+  <button class="pb" id="bM" aria-label="Menu">☰</button>
+</div>
+
+<script src="js/data.js"></script>
+<script src="js/monstres.js"></script>
+<script src="js/monstres2.js"></script>
+<script src="js/decor.js"></script>
+<script src="js/cartes.js"></script>
+<script src="js/son.js"></script>
+<script src="js/etat.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/monde.js"></script>
+<script src="js/combat.js"></script>
+<script src="js/scenes.js"></script>
+<script>
+titleScreen(); requestAnimationFrame(frame);
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body></html>
