@@ -20,8 +20,8 @@ const sauve=()=>ecrire('pc2',S);
 const niv=i=>S.niv[i]||{};
 const etoiles=i=>{const n=niv(i);return[!!n.fait,(n.gem||[]).filter(Boolean).length>=3,n.temps!=null&&n.temps<=N[i].cible];};
 const totalEtoiles=()=>N.reduce((a,_,i)=>a+etoiles(i).filter(Boolean).length,0);
-const ouvert=i=>i===0||!!niv(i-1).fait;
-const dernier=()=>{let k=0;for(let i=0;i<N.length;i++)if(ouvert(i))k=i;return k;};
+const ouvert=i=>i===0||N[i].libre||!!niv(i-1).fait||!!niv(i).fait;
+const dernier=()=>{for(let i=0;i<N.length;i++)if(ouvert(i)&&!niv(i).fait)return i;return N.length-1;};
 
 /* ---------- Rendu ---------- */
 const vue=$('#vue'),R=new T.WebGLRenderer({canvas:vue,antialias:true,powerPreference:'high-performance'});
@@ -65,10 +65,12 @@ function accueil(){voile(()=>{if(mode!=='vitrine'||!monde)vitrine();montre('titr
 
 function listeNiveaux(){
   const l=$('#listeMondes');l.textContent='';
-  THEMES.forEach((th,m)=>{
+  // Pour ceux qui ont déjà commencé, les nouveaux mondes d'abord
+  const ordre=THEMES.map((_,m)=>m);if(niv(0).fait&&!niv(9).fait)ordre.unshift(...ordre.splice(5));
+  ordre.forEach(m=>{const th=THEMES[m];
     const s=document.createElement('section');s.className='monde';const h=document.createElement('h3');h.textContent=th.nom;const d=document.createElement('div');s.append(h,d);l.append(s);
     N.forEach((n,i)=>{if(n.monde!==m)return;const b=document.createElement('button'),o=ouvert(i),e=etoiles(i);b.className='niv'+(o?'':' ferme');b.style.setProperty('--t',th.dessus);b.style.backgroundImage='url(img/n'+(i+1)+'.jpg)';
-      b.innerHTML='<b></b>'+(o?'<span class="et3">'+e.map(x=>'<svg class="'+(x?'on':'')+'"><use href="#i-etoile"/></svg>').join('')+'</span>':'<span class="cad"><svg><use href="#i-cadenas"/></svg></span>')+(niv(i).temps!=null?'<span class="rec">'+fmt(niv(i).temps)+'</span>':'');
+      b.innerHTML='<b></b>'+(o?'<span class="et3">'+e.map(x=>'<svg class="'+(x?'on':'')+'"><use href="#i-etoile"/></svg>').join('')+'</span>':'<span class="cad"><svg><use href="#i-cadenas"/></svg></span>')+(niv(i).temps!=null?'<span class="rec">'+fmt(niv(i).temps)+'</span>':n.neuf&&o?'<span class="rec neuf">Nouveau</span>':'');
       b.querySelector('b').textContent=(i+1)+'. '+n.nom;b.setAttribute('aria-label',n.nom+(o?', '+e.filter(Boolean).length+' étoiles sur 3':', verrouillé'));
       b.onclick=()=>{if(!o){Son.joue('non');bulle('Termine « '+N[i-1].nom+' » pour ouvrir ce niveau');return;}Son.joue('clic');voile(()=>lance(i));};d.append(b);});
   });
@@ -290,7 +292,7 @@ function cadre(dt){
     const port=W<H,bq=etat==='boutique'||etat==='reglages',d=port?(bq?6.6:9.4):(bq?6:7.8);camera.d+=(d-camera.d)*Math.min(1,dt*4);camera.yaw=0.12+Math.sin(performance.now()/2600)*0.1;camera.tang=0.17;camera.cible.lerp(v1.set(0,bq?1.05:1.15,0),Math.min(1,dt*5));
     if(port){oy=bq?0.24*H:-0.02*H;}else ox=-Math.min(0.24*W,bq?280:330);
   }else{
-    camera.libre+=dt;const v=Math.hypot(p.vx,p.vz),air=!p.sol,k=p.sol?chemin.indexOf(p.sol):-1;
+    camera.libre+=dt;const v=Math.hypot(p.vx,p.vz),air=!p.sol,k=p.sol?chemin.indexOf(p.sol.tete||p.sol):-1;
     if(k>=0&&k!==kChemin){kChemin=k;const i=$('#hAvance i');if(i&&mode==='niveau')i.style.width='calc('+(k/(chemin.length-1)*100)+'% - 6px)';}
     // On ne reprend la main qu'une fois le joueur reparti, jamais pendant qu'il regarde autour de lui
     if(camera.main&&camera.libre>2.5&&v>3)camera.main=false;
@@ -371,6 +373,7 @@ function demarre(d){
   vitrine();montre('titre');
   if(d&&d.n!=null&&N[d.n]){lance(d.n);const b=monde.solides.find(q=>q.t==='drapeau'&&Math.abs(q.x-d.x)<0.1&&Math.abs(q.z-d.z)<0.1);if(b){b.pris=true;monde.cp={x:b.x,y:b.y,z:b.z,b};monde.revient();place();}chrono=d.t||0;montre('pause');}
   image(performance.now());setTimeout(()=>$('#chargement').classList.add('parti'),120);
+  if(niv(0).fait&&!S.vu20){S.vu20=true;sauve();setTimeout(()=>bulle('3 nouveaux mondes sont ouverts : touche Jouer !'),700);}
   if(cadeau){bulle('Le jeu a grandi ! 100 pièces offertes à un ancien champion.');sauve();}
 }
 const chaud=window.claude&&window.claude.hot;

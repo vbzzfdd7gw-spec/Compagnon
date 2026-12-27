@@ -9,6 +9,9 @@ const MORCEAUX={
   glacier:{bpm:92,ton:62,gamme:[0,2,4,6,7,11],acc:[[0,4,7],[4,7,11],[9,12,16],[7,11,14]],onde:'sine',g:21},
   volcan:{bpm:132,ton:52,gamme:[0,1,3,5,7,8],acc:[[0,3,7],[1,5,8],[0,3,7],[10,13,17]],onde:'sawtooth',g:33},
   etoiles:{bpm:100,ton:59,gamme:[0,2,4,7,11],acc:[[0,4,11],[9,12,19],[5,9,16],[7,11,18]],onde:'triangle',g:47},
+  bonbons:{bpm:124,ton:62,gamme:[0,2,4,5,7,9],acc:[[0,4,7],[5,9,12],[2,5,9],[7,11,14]],onde:'square',g:59},
+  ocean:{bpm:84,ton:57,gamme:[0,2,4,7,9,11],acc:[[0,4,11],[5,9,16],[9,12,16],[7,11,14]],onde:'sine',g:71},
+  cite:{bpm:126,ton:57,gamme:[0,3,5,7,10],acc:[[0,3,7],[8,12,15],[3,7,10],[10,14,17]],onde:'sawtooth',g:83},
   menu:{bpm:104,ton:60,gamme:[0,2,4,7,9],acc:[[0,4,7],[9,12,16],[5,9,12],[7,11,14]],onde:'triangle',g:8}
 };
 const hz=n=>440*Math.pow(2,(n-69)/12);
