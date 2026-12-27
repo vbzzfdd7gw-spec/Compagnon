@@ -41,7 +41,7 @@ function lumiere(i){const th=THEMES[i];hemi.color.copy(C(th.bas)).lerp(new T.Col
 
 /* ---------- État ---------- */
 let etat='titre',monde=null,no=-1,mode='niveau',tour=null,chrono=0,acc=0,serie=0,tSerie=0,chemin=[],kChemin=0,film=[],filmLu=null,tFilm=0,haut=0,retourAtelier=null,ralenti=0;
-const camera={yaw:0,tang:0.42,dist:10,cible:new T.Vector3(0,1.5,0),d:10,libre:9,secousse:0};
+const camera={yaw:0,ref:0,v:0,plus:0,ys:0,main:false,tang:0.42,dist:10,cible:new T.Vector3(0,1.5,0),d:10,libre:9,secousse:0};
 const demo=Niveaux.Chantier().debut(8,8).n(3,-3,0.8,4,4).n(2.5,3,1.2,4,4,{p:'un'}).n(2.5,3,1,4,4,{mv:['r',1.5,1]}).n(3,-4,1.4,7,7).barre(2.8,1.2).fin();demo.nom='vitrine';demo.loin=30;
 function vitrine(){
   const th=N[dernier()].monde;no=-1;mode='vitrine';monde=new Monde(demo,{});decor.batir(monde,th);lumiere(th);monde.p.cap=0;chemin=[];spectre.montre(false);heros.danse=false;heros.montre(true);
@@ -78,7 +78,7 @@ function listeNiveaux(){
 function prepare(n,th){
   monde=new Monde(n,{facile:S.reglages.facile});decor.batir(monde,th);lumiere(th);chemin=n.chemin||[];kChemin=0;
   chrono=0;acc=0;serie=0;film=[];tFilm=0;haut=0;ralenti=0;part.l.length=0;monde.p.cap=Math.PI;heros.g.rotation.y=Math.PI;heros.danse=false;heros.montre(true);heros.amiPos.set(0,-99,0);
-  camera.yaw=chemin.length>1?capVers(0):0;camera.tang=0.44;camera.d=camera.dist=cam.aspect<0.8?11.5:10;camera.libre=9;camera.cible.set(monde.p.x,monde.p.y+1.5,monde.p.z);
+  camera.yaw=0;place();camera.d=camera.dist=cam.aspect<0.8?12.5:10.5;camera.libre=9;
   $('#astuce').classList.remove('on');$('#hPieces').textContent='0';astuce=null;Son.musique(THEMES[th].cle);
 }
 function lance(i){
@@ -155,7 +155,7 @@ vue.addEventListener('pointermove',e=>{
   if(window.Atelier&&etat==='atelier'){Atelier.bouge(e);return;}
   if(e.pointerId===stick){bougeStick(e);return;}
   const d=doigts.get(e.pointerId);if(!d)return;const dx=e.clientX-d[0],dy=e.clientY-d[1];d[0]=e.clientX;d[1]=e.clientY;
-  if(etat==='jeu'||etat==='victoire'){const s=e.pointerType==='touch'?0.0072:0.0055;camera.yaw-=dx*s;camera.tang=borne(camera.tang+dy*s*0.7,-0.05,1.3);camera.libre=0;}
+  if(etat==='jeu'||etat==='victoire'){const s=e.pointerType==='touch'?0.0072:0.0055;camera.yaw-=dx*s;camera.ref-=dx*s;camera.main=true;camera.tang=borne(camera.tang+dy*s*0.7,-0.05,1.3);camera.libre=0;}
   else if(mode==='vitrine'){monde.p.cap+=dx*0.012;}
 });
 const leve=e=>{if(window.Atelier&&etat==='atelier'){Atelier.haut(e);}doigts.delete(e.pointerId);if(e.pointerId===stick){stick=null;joy.x=joy.y=0;knob.style.transform='';manche.style.cssText='';}};
@@ -249,36 +249,61 @@ function evenements(){
       case'ecroule':Son.joue('ecroule');break;
       case'turbo':Son.joue('turbo');break;
       case'mort':Son.joue('mort');heros.montre(false);camera.secousse=0.3;part.jet(p.x,Math.max(p.y+0.8,(decor.mer?decor.mer.position.y:-1e9)+0.3),p.z,e.cause==='lave'||(e.cause==='vide'&&decor.th.mer==='lave')?['#ff7a1f','#ffcf3a','#5a2a2a']:e.cause==='vide'&&decor.th.mer==='eau'?['#ffffff','#7fe3ea']:[S.look.haut,S.look.peau,S.look.bas,'#ffffff'],30,{f:6,haut:9,d:0.8,s:0.28});if(mode==='tour')perduTour();break;
-      case'revient':if(mode!=='tour'){heros.montre(true);heros.sq=-0.3;part.jet(p.x,p.y+0.8,p.z,['#ffffff','#9fd8ff'],14,{f:3,haut:4,g:3,d:0.5});}break;
+      case'revient':if(mode!=='tour'){place();heros.montre(true);heros.sq=-0.3;part.jet(p.x,p.y+0.8,p.z,['#ffffff','#9fd8ff'],14,{f:3,haut:4,g:3,d:0.5});}break;
       case'fini':gagne();break;
     }
   }
   monde.ev.length=0;
 }
-function capVers(k){const a=chemin[k],b=chemin[Math.min(k+1,chemin.length-1)],c=chemin[Math.min(k+2,chemin.length-1)];if(!a||a===b)return camera.yaw;const bx=(b.bx!=null?b.bx:b.x),bz=(b.bz!=null?b.bz:b.z),cx=(c.bx!=null?c.bx:c.x),cz=(c.bz!=null?c.bz:c.z);return Math.atan2(-((bx-a.x)*0.75+(cx-a.x)*0.25),-((bz-a.z)*0.75+(cz-a.z)*0.25));}
+/* Le chemin vu du héros : direction à prendre un peu plus loin devant lui, et pente. */
+const bx=b=>b.bx!=null?b.bx:b.x,by=b=>b.by!=null?b.by:b.y,bz=b=>b.bz!=null?b.bz:b.z;
+function axe(){
+  if(chemin.length<2)return null;const p=monde.p;let mieux=1e9,s=0,f=0;
+  for(let i=Math.max(0,kChemin-1);i<=Math.min(chemin.length-2,kChemin+1);i++){const a=chemin[i],b=chemin[i+1],dx=bx(b)-bx(a),dz=bz(b)-bz(a),l=dx*dx+dz*dz||1,u=borne(((p.x-bx(a))*dx+(p.z-bz(a))*dz)/l,0,1),e=Math.hypot(bx(a)+dx*u-p.x,(by(a)+(by(b)-by(a))*u-p.y)*0.7,bz(a)+dz*u-p.z);if(e<mieux){mieux=e;s=i;f=u;}}
+  const o=chemin[s],o2=chemin[s+1],x0=bx(o)+(bx(o2)-bx(o))*f,y0=by(o)+(by(o2)-by(o))*f,z0=bz(o)+(bz(o2)-bz(o))*f;let reste=9,x=x0,y=y0,z=z0;
+  for(let i=s+1;reste>0.01;i++){const fin=i>=chemin.length-1,a=chemin[Math.min(i,chemin.length-1)-1],b=chemin[Math.min(i,chemin.length-1)];let dx=bx(b)-x,dz=bz(b)-z,dy=by(b)-y,l=Math.hypot(dx,dz);if(fin&&l<reste){dx=bx(b)-bx(a);dz=bz(b)-bz(a);const m=Math.hypot(dx,dz)||1;x=bx(b)+dx/m*(reste-l);z=bz(b)+dz/m*(reste-l);y=by(b);break;}if(l<0.01)continue;const q=Math.min(1,reste/l);x+=dx*q;z+=dz*q;y+=dy*q;reste-=l;}
+  return{yaw:Math.atan2(-(x-x0),-(z-z0)),pente:(y-y0)/9,lacet:borne((0.94-Math.hypot(x-x0,z-z0)/9)*2.4,0,1)};
+}
+const tour2=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const tang0=a=>borne(0.45-(a?a.pente:0)*0.35,0.34,0.6)+(a?a.lacet*0.22:0);
+/* Placement immédiat : début de niveau et retour au drapeau, sans travelling à travers tout le niveau. */
+function place(){const p=monde.p;let m=1e9;chemin.forEach((b,k)=>{const e=Math.hypot(b.x-p.x,b.y-p.y,b.z-p.z);if(e<m){m=e;kChemin=k;}});const a=axe();if(a&&S.reglages.camera)camera.yaw=a.yaw;else if(a&&!chrono)camera.yaw=a.yaw;camera.tang=tang0(a);camera.plus=a?a.lacet*3:0;camera.d=camera.dist+camera.plus;camera.v=0;camera.ref=camera.yaw;camera.main=false;camera.ys=p.y;camera.cible.set(p.x,p.y+1.45,p.z);}
 
 /* ---------- Caméra ---------- */
 const v1=new T.Vector3();
-function bouchee(cx,cy,cz,dx,dy,dz,d){let m=d;for(const b of monde.solides){if(!b.on||b.t==='clignote')continue;let a=0,z=d,ok=true;for(const [o,u,c,h] of [[cx,dx,b.x,b.w/2+0.25],[cy,dy,b.y-b.h/2,b.h/2+0.25],[cz,dz,b.z,b.d/2+0.25]]){if(Math.abs(u)<1e-5){if(Math.abs(o-c)>h){ok=false;break;}}else{let p=(c-h-o)/u,q=(c+h-o)/u;if(p>q)[p,q]=[q,p];a=Math.max(a,p);z=Math.min(z,q);if(a>z){ok=false;break;}}}if(ok&&a>0.4&&a<m)m=a;}return m;}
 function cadre(dt){
   const p=monde.p;let ox=0,oy=0;
   if(mode==='vitrine'){
     const port=W<H,bq=etat==='boutique'||etat==='reglages',d=port?(bq?6.6:9.4):(bq?6:7.8);camera.d+=(d-camera.d)*Math.min(1,dt*4);camera.yaw=0.12+Math.sin(performance.now()/2600)*0.1;camera.tang=0.17;camera.cible.lerp(v1.set(0,bq?1.05:1.15,0),Math.min(1,dt*5));
     if(port){oy=bq?0.24*H:-0.02*H;}else ox=-Math.min(0.24*W,bq?280:330);
   }else{
-    const auto=S.reglages.camera&&etat==='jeu';camera.libre+=dt;
-    if(p.sol&&chemin.length){const k=chemin.indexOf(p.sol);if(k>=0&&k!==kChemin){kChemin=k;const i=$('#hAvance i');if(i&&mode==='niveau')i.style.width='calc('+(k/(chemin.length-1)*100)+'% - 6px)';}}
-    if(auto&&camera.libre>1.6&&!monde.fini){let but=null,f=1.7;if(chemin.length>1&&kChemin<chemin.length-1)but=capVers(kChemin);else if(!chemin.length&&Math.hypot(p.vx,p.vz)>3){but=Math.atan2(-p.vx,-p.vz);f=1.1;}
-      if(but!=null){let q=but-camera.yaw;q=Math.atan2(Math.sin(q),Math.cos(q));if(!chemin.length)q=Math.sin(q);camera.yaw+=q*Math.min(1,dt*f);camera.tang+=(0.44-camera.tang)*Math.min(1,dt*0.8);}}
+    camera.libre+=dt;const v=Math.hypot(p.vx,p.vz),air=!p.sol,k=p.sol?chemin.indexOf(p.sol):-1;
+    if(k>=0&&k!==kChemin){kChemin=k;const i=$('#hAvance i');if(i&&mode==='niveau')i.style.width='calc('+(k/(chemin.length-1)*100)+'% - 6px)';}
+    // On ne reprend la main qu'une fois le joueur reparti, jamais pendant qu'il regarde autour de lui
+    if(camera.main&&camera.libre>2.5&&v>3)camera.main=false;
+    let vise=0;
+    if(S.reglages.camera&&etat==='jeu'&&!camera.main&&!monde.fini&&!(p.mort>0)){
+      const a=axe();
+      if(a){camera.plus+=(a.lacet*3-camera.plus)*Math.min(1,dt*1.5);const recule=v>2&&(-Math.sin(a.yaw)*p.vx-Math.cos(a.yaw)*p.vz)<-0.25*v,ecart=p.sol&&k<0;
+        if(!recule&&!ecart){vise=borne(tour2(a.yaw-camera.yaw)*2.8,-2,2);camera.tang+=(tang0(a)-camera.tang)*Math.min(1,dt*1.2);}}
+      else if(v>3)vise=borne(Math.sin(Math.atan2(-p.vx,-p.vz)-camera.yaw)*0.9,-0.9,0.9);
+    }
+    // En plein saut la vue peut anticiper le virage, mais la direction du manche (ref) ne bouge pas
+    if(air)vise*=0.7;
+    camera.v+=(vise-camera.v)*Math.min(1,dt*(air?9:5));camera.yaw+=camera.v*dt;
+    if(!air)camera.ref+=tour2(camera.yaw-camera.ref)*Math.min(1,dt*12);
     if(monde.fini){camera.yaw+=dt*0.5;camera.tang+=(0.2-camera.tang)*Math.min(1,dt*2);oy=(etat==='victoire'?0.2:0)*H;if(H<460&&W>H){oy=0;ox=etat==='victoire'?0.2*W:0;}}
-    if(!(p.mort>0))camera.cible.set(camera.cible.x+(p.x-camera.cible.x)*Math.min(1,dt*13),camera.cible.y+(p.y+1.45-camera.cible.y)*Math.min(1,dt*(p.vy<-14?14:7)),camera.cible.z+(p.z-camera.cible.z)*Math.min(1,dt*13));
-    const cb=Math.cos(camera.tang),dx=Math.sin(camera.yaw)*cb,dy=Math.sin(camera.tang),dz=Math.cos(camera.yaw)*cb,vd=monde.fini?8.5:camera.dist,lib=bouchee(camera.cible.x,camera.cible.y,camera.cible.z,dx,dy,dz,vd);
-    camera.d+=(Math.max(2.2,lib)-camera.d)*Math.min(1,dt*(lib<camera.d?16:3.5));
+    // La hauteur suit le sol, pas chaque petit saut
+    if(p.sol||p.y<camera.ys)camera.ys=p.y;else if(p.y>camera.ys+2.6)camera.ys=p.y-2.6;
+    if(!(p.mort>0))camera.cible.set(camera.cible.x+(p.x-camera.cible.x)*Math.min(1,dt*13),camera.cible.y+(camera.ys+1.45-camera.cible.y)*Math.min(1,dt*(p.vy<-14?14:6)),camera.cible.z+(p.z-camera.cible.z)*Math.min(1,dt*13));
+    camera.d+=((monde.fini?8.5:camera.dist+camera.plus)-camera.d)*Math.min(1,dt*4);
   }
   const cb=Math.cos(camera.tang);cam.position.set(camera.cible.x+Math.sin(camera.yaw)*cb*camera.d,camera.cible.y+Math.sin(camera.tang)*camera.d,camera.cible.z+Math.cos(camera.yaw)*cb*camera.d);
   if(decor.mer&&cam.position.y<decor.mer.position.y+0.8)cam.position.y=decor.mer.position.y+0.8;
   if(camera.secousse>0){camera.secousse-=dt;const s=camera.secousse*0.7;cam.position.x+=(Math.random()-0.5)*s;cam.position.y+=(Math.random()-0.5)*s;}
   cam.lookAt(camera.cible);decalage(ox,oy);
+  // Tout ce qui passe entre la caméra et le héros devient transparent
+  cam.updateMatrixWorld(true);const c=Decor.coupe;c.force.value=mode==='vitrine'||p.mort>0?0:1;c.heros.value.set(p.x,p.y+0.9,p.z).applyMatrix4(cam.matrixWorldInverse);c.haut.value.set(0,1,0).transformDirection(cam.matrixWorldInverse);c.seuil.value=cam.position.y>p.y+0.6?-0.75:-99;
 }
 let oxA=0,oyA=0;function decalage(x,y){oxA+=(x-oxA)*0.12;oyA+=(y-oyA)*0.12;if(Math.abs(x-oxA)<1)oxA=x;if(Math.abs(y-oyA)<1)oyA=y;if(oxA||oyA)cam.setViewOffset(W,H,oxA,oyA,W,H);else if(cam.view&&cam.view.enabled)cam.clearViewOffset();}
 
@@ -286,8 +311,8 @@ let oxA=0,oyA=0;function decalage(x,y){oxA+=(x-oxA)*0.12;oyA+=(y-oyA)*0.12;if(Ma
 let avant=performance.now(),astuce=null,tr=0,lent=0,nImg=0,capPrec=0;
 function simule(dt){
   const m=manette();const ix=borne((touches.KeyD||touches.ArrowRight?1:0)-(touches.KeyA||touches.ArrowLeft?1:0)+joy.x+(m?m.x:0),-1,1),iy=borne((touches.KeyW||touches.ArrowUp?1:0)-(touches.KeyS||touches.ArrowDown?1:0)+joy.y+(m?m.y:0),-1,1);
-  if(m&&(m.cx||m.cy)){camera.yaw-=m.cx*dt*2.6;camera.tang=borne(camera.tang+m.cy*dt*1.6,-0.05,1.3);camera.libre=0;}
-  const s=Math.sin(camera.yaw),c=Math.cos(camera.yaw),i={x:-s*iy+c*ix,z:-c*iy-s*ix,saut:veutSaut,elan:veutElan,tenu:!!(touches.Space||sautTenu||(m&&m.a))};veutSaut=veutElan=false;
+  if(m&&(m.cx||m.cy)){camera.yaw-=m.cx*dt*2.6;camera.ref-=m.cx*dt*2.6;camera.main=true;camera.tang=borne(camera.tang+m.cy*dt*1.6,-0.05,1.3);camera.libre=0;}
+  const s=Math.sin(camera.ref),c=Math.cos(camera.ref),i={x:-s*iy+c*ix,z:-c*iy-s*ix,saut:veutSaut,elan:veutElan,tenu:!!(touches.Space||sautTenu||(m&&m.a))};veutSaut=veutElan=false;
   acc+=dt;let n=0;while(acc>=P.DT){acc-=P.DT;monde.pas(i);i.saut=i.elan=false;if(!monde.fini&&!(mode==='tour'&&monde.p.mort))chrono+=P.DT;n++;if(mode==='tour'&&monde.p.mort)break;}
   if(!n){veutSaut=i.saut;veutElan=i.elan;}
   evenements();
@@ -327,11 +352,11 @@ function image(now){
 }
 
 /* ---------- C'est parti ---------- */
-window.JEU={get monde(){return monde;},get etat(){return etat;},camera,cam,R,scene,decor,heros,ombre,part,spectre,lumiere,S,N,montre,bulle,voile,lance,lanceTour,lancePerso,accueil,photos,get W(){return W;},get H(){return H;},set monde(m){monde=m;},set mode(m){mode=m;},get mode(){return mode;},lire,ecrire,decalage,get chrono(){return chrono;},simule};
+window.JEU={cadre,get monde(){return monde;},get etat(){return etat;},camera,cam,R,scene,decor,heros,ombre,part,spectre,lumiere,S,N,montre,bulle,voile,lance,lanceTour,lancePerso,accueil,photos,get W(){return W;},get H(){return H;},set monde(m){monde=m;},set mode(m){mode=m;},get mode(){return mode;},lire,ecrire,decalage,get chrono(){return chrono;},simule};
 qualite();sons();
 function demarre(d){
   vitrine();montre('titre');
-  if(d&&d.n!=null&&N[d.n]){lance(d.n);const b=monde.solides.find(q=>q.t==='drapeau'&&Math.abs(q.x-d.x)<0.1&&Math.abs(q.z-d.z)<0.1);if(b){b.pris=true;monde.cp={x:b.x,y:b.y,z:b.z,b};monde.revient();kChemin=chemin.indexOf(b);}chrono=d.t||0;montre('pause');}
+  if(d&&d.n!=null&&N[d.n]){lance(d.n);const b=monde.solides.find(q=>q.t==='drapeau'&&Math.abs(q.x-d.x)<0.1&&Math.abs(q.z-d.z)<0.1);if(b){b.pris=true;monde.cp={x:b.x,y:b.y,z:b.z,b};monde.revient();place();}chrono=d.t||0;montre('pause');}
   image(performance.now());setTimeout(()=>$('#chargement').classList.add('parti'),120);
   if(cadeau){bulle('Le jeu a grandi ! 100 pièces offertes à un ancien champion.');sauve();}
 }

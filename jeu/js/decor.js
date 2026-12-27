@@ -36,6 +36,12 @@ class Moule{
   geo(){const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.p,3));g.setAttribute('normal',new T.Float32BufferAttribute(this.n,3));g.setAttribute('color',new T.Float32BufferAttribute(this.c,3));g.setIndex(this.i);g.computeBoundingSphere();return g;}
 }
 const matV=new T.MeshLambertMaterial({vertexColors:true});
+/* Découpe : les blocs placés entre la caméra et le héros s'effacent en pointillés (coordonnées caméra). */
+const coupe={force:{value:0},heros:{value:new T.Vector3(0,0,-10)},haut:{value:new T.Vector3(0,1,0)},seuil:{value:-0.75}};
+matV.onBeforeCompile=s=>{s.uniforms.cF=coupe.force;s.uniforms.cH=coupe.heros;s.uniforms.cU=coupe.haut;s.uniforms.cS=coupe.seuil;
+  s.fragmentShader='uniform float cF,cS;uniform vec3 cH,cU;\n'+s.fragmentShader.replace('#include <clipping_planes_fragment>',`#include <clipping_planes_fragment>
+  if(cF>.5){vec3 q=-vViewPosition;float L=length(cH),k=dot(q,cH)/(L*L);
+    if(k<1.-1.3/L&&dot(q-cH,cU)>cS){float e=smoothstep(1.15,1.75,length(q-cH*max(k,0.)));if(e<.98&&e<=fract(52.9829*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))+.02)discard;}}`);};
 const matBrille=new T.MeshPhongMaterial({vertexColors:true,shininess:70,specular:0x666666});
 const matFond=new T.MeshLambertMaterial({vertexColors:true});
 const maille=(m,mat,o)=>{const x=new T.Mesh(m.geo?m.geo():m,mat||matV);x.castShadow=!(o&&o.sansOmbre);x.receiveShadow=true;return x;};
@@ -268,5 +274,5 @@ class Particules{
   anime(dt){const M=new T.Matrix4(),q=new T.Quaternion(),e=new T.Euler();let n=0;this.l=this.l.filter(p=>(p.v+=dt)<p.d);for(const p of this.l){p.vy-=p.g*dt;const f=1-1.6*dt;p.vx*=f;p.vz*=f;p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;p.r+=dt*7;const k=p.s*Math.min(1,(1-p.v/p.d)*2);M.compose(new T.Vector3(p.x,p.y,p.z),q.setFromEuler(e.set(p.r,p.r*0.7,0)),new T.Vector3(k,k,k));this.m.setMatrixAt(n,M);this.m.setColorAt(n,p.c);n++;}this.m.count=n;this.m.instanceMatrix.needsUpdate=true;if(this.m.instanceColor)this.m.instanceColor.needsUpdate=true;}
 }
 function gabCube(){return new T.BoxGeometry(1,1,1);}
-window.Decor={THEMES,Moule,Scene3D,Particules,C,G,DECOR,ile,maille,matV,matBrille,halo,toile,texOmbre,texHalo,geoEtoile,matEtoile,matGemme,geoPiece,matPiece};
+window.Decor={coupe,THEMES,Moule,Scene3D,Particules,C,G,DECOR,ile,maille,matV,matBrille,halo,toile,texOmbre,texHalo,geoEtoile,matEtoile,matGemme,geoPiece,matPiece};
 })();
