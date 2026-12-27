@@ -141,20 +141,23 @@ addEventListener('keydown',e=>{
 addEventListener('keyup',e=>{touches[e.code]=false;});
 addEventListener('blur',()=>{for(const k in touches)touches[k]=false;});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&etat==='jeu'&&!monde.fini)pause();});
+/* Position d'un doigt dans le jeu, même si la page a été agrandie par le navigateur */
+const lieu=e=>{const b=vue.getBoundingClientRect();return[(e.clientX-b.left)*W/b.width,(e.clientY-b.top)*H/b.height];};
 const doigts=new Map();let stick=null,sx=0,sy=0,bouge=0;
 vue.addEventListener('pointerdown',e=>{
   Son.reveille();if(document.activeElement&&document.activeElement!==vue)document.activeElement.blur();
   if(window.Atelier&&etat==='atelier'){Atelier.bas(e);return;}
   if(e.pointerType==='touch'&&!tactile){tactile=true;document.body.classList.add('tact');if(etat==='jeu')$('#tactile').hidden=false;}
   try{vue.setPointerCapture(e.pointerId);}catch(_){}
-  if(etat==='jeu'&&tactile&&e.clientX<W*0.45&&e.clientY>H*0.3&&stick===null){stick=e.pointerId;const r=66,b=vue.getBoundingClientRect();sx=borne(e.clientX,r+6,W*0.45);sy=borne(e.clientY,r,H-r-6);manche.style.cssText='left:'+(sx-r-b.left)+'px;top:'+(sy-r-b.top)+'px;bottom:auto';bougeStick(e);return;}
-  doigts.set(e.pointerId,[e.clientX,e.clientY]);
+  const [ex,ey]=lieu(e);
+  if(etat==='jeu'&&tactile&&ex<W*0.45&&ey>H*0.3&&stick===null){stick=e.pointerId;const r=66;sx=borne(ex,r+6,W*0.45);sy=borne(ey,r,H-r-6);manche.style.cssText='left:'+(sx-r)+'px;top:'+(sy-r)+'px;bottom:auto';bougeStick(e);return;}
+  doigts.set(e.pointerId,[ex,ey]);
 });
-function bougeStick(e){let x=e.clientX-sx,y=e.clientY-sy;const l=Math.hypot(x,y),m=52;if(l>m){x*=m/l;y*=m/l;}knob.style.transform='translate('+x+'px,'+y+'px)';const q=Math.min(1,l/m),k=q<0.16?0:1/m;joy.x=x*k;joy.y=-y*k;if(q>0.75){joy.x/=q;joy.y/=q;const n=Math.hypot(joy.x,joy.y);joy.x/=n;joy.y/=n;}}
+function bougeStick(e){let [x,y]=lieu(e);x-=sx;y-=sy;const l=Math.hypot(x,y),m=52;if(l>m){x*=m/l;y*=m/l;}knob.style.transform='translate('+x+'px,'+y+'px)';const q=Math.min(1,l/m),k=q<0.16?0:1/m;joy.x=x*k;joy.y=-y*k;if(q>0.75){joy.x/=q;joy.y/=q;const n=Math.hypot(joy.x,joy.y);joy.x/=n;joy.y/=n;}}
 vue.addEventListener('pointermove',e=>{
   if(window.Atelier&&etat==='atelier'){Atelier.bouge(e);return;}
   if(e.pointerId===stick){bougeStick(e);return;}
-  const d=doigts.get(e.pointerId);if(!d)return;const dx=e.clientX-d[0],dy=e.clientY-d[1];d[0]=e.clientX;d[1]=e.clientY;
+  const d=doigts.get(e.pointerId);if(!d)return;const [ex,ey]=lieu(e),dx=ex-d[0],dy=ey-d[1];d[0]=ex;d[1]=ey;
   if(etat==='jeu'||etat==='victoire'){const s=e.pointerType==='touch'?0.0072:0.0055;camera.yaw-=dx*s;camera.ref-=dx*s;camera.main=true;camera.tang=borne(camera.tang+dy*s*0.7,-0.05,1.3);camera.libre=0;}
   else if(mode==='vitrine'){monde.p.cap+=dx*0.012;}
 });
@@ -168,6 +171,16 @@ let mPrec={};
 function manette(){const l=navigator.getGamepads?navigator.getGamepads():[];let g=null;for(const q of l)if(q&&q.connected){g=q;break;}if(!g)return null;const b=i=>!!(g.buttons[i]&&g.buttons[i].pressed),z=v=>Math.abs(v)<0.18?0:v,f=i=>{const n=b(i),r=n&&!mPrec[i];mPrec[i]=n;return r;};
   if(f(0))etat==='jeu'?veutSaut=true:document.activeElement&&document.activeElement.click&&document.activeElement.click();if((f(2)|f(1)|f(5)|f(7))&&etat==='jeu')veutElan=true;if(f(9)){if(etat==='jeu')pause();else if(etat==='pause')reprend();}
   return{x:z(g.axes[0]||0)+(b(15)?1:0)-(b(14)?1:0),y:-z(g.axes[1]||0)+(b(12)?1:0)-(b(13)?1:0),cx:z(g.axes[2]||0),cy:z(g.axes[3]||0),a:b(0)};}
+
+/* ---------- Zoom du navigateur ----------
+   Safari ignore « user-scalable=no » : on refuse les gestes de zoom, et si la page est
+   quand même agrandie, on recale le jeu exactement sur la partie visible de l'écran. */
+for(const k of ['gesturestart','gesturechange','gestureend','dblclick'])document.addEventListener(k,e=>e.preventDefault(),{passive:false});
+document.addEventListener('touchmove',e=>{if(e.touches.length>1&&e.cancelable)e.preventDefault();},{passive:false});
+let tapT=0;document.addEventListener('touchend',e=>{const n=Date.now(),b=e.target.closest&&e.target.closest('button,input,select,textarea,label');if(n-tapT<350&&!b&&e.cancelable)e.preventDefault();tapT=n;},{passive:false});
+const vv=window.visualViewport;
+function recale(){const z=$('#jeu').style,s=vv.scale;if(s>1.01){z.width=vv.width*s+'px';z.height=vv.height*s+'px';z.transform='translate('+vv.offsetLeft+'px,'+vv.offsetTop+'px) scale('+1/s+')';}else if(z.transform)z.width=z.height=z.transform='';}
+if(vv){vv.addEventListener('resize',recale);vv.addEventListener('scroll',recale);recale();}
 
 /* ---------- Boutons ---------- */
 const clic=(id,f)=>$(id).addEventListener('click',()=>{Son.reveille();Son.joue('clic');f();});
@@ -308,7 +321,7 @@ function cadre(dt){
 let oxA=0,oyA=0;function decalage(x,y){oxA+=(x-oxA)*0.12;oyA+=(y-oyA)*0.12;if(Math.abs(x-oxA)<1)oxA=x;if(Math.abs(y-oyA)<1)oyA=y;if(oxA||oyA)cam.setViewOffset(W,H,oxA,oyA,W,H);else if(cam.view&&cam.view.enabled)cam.clearViewOffset();}
 
 /* ---------- Boucle ---------- */
-let avant=performance.now(),astuce=null,tr=0,lent=0,nImg=0,capPrec=0;
+let avant=performance.now(),astuce=null,tAst=0,tr=0,lent=0,nImg=0,capPrec=0;
 function simule(dt){
   const m=manette();const ix=borne((touches.KeyD||touches.ArrowRight?1:0)-(touches.KeyA||touches.ArrowLeft?1:0)+joy.x+(m?m.x:0),-1,1),iy=borne((touches.KeyW||touches.ArrowUp?1:0)-(touches.KeyS||touches.ArrowDown?1:0)+joy.y+(m?m.y:0),-1,1);
   if(m&&(m.cx||m.cy)){camera.yaw-=m.cx*dt*2.6;camera.ref-=m.cx*dt*2.6;camera.main=true;camera.tang=borne(camera.tang+m.cy*dt*1.6,-0.05,1.3);camera.libre=0;}
@@ -324,7 +337,7 @@ function simule(dt){
     if(filmLu){const k=chrono*10,a=Math.floor(k),f=k-a,j=a*4;if(j+7<filmLu.length){const L=o=>(filmLu[j+o]+(filmLu[j+4+o]-filmLu[j+o])*f)/20,x=L(0),y=L(1),z=L(2),vx=(filmLu[j+4]-filmLu[j])/2,vz=(filmLu[j+6]-filmLu[j+2])/2,vy=(filmLu[j+5]-filmLu[j+1])/2;spectre.montre(Math.hypot(x-monde.p.x,z-monde.p.z)>1.1);spectre.anime(dt,{x,y,z,vx,vy,vz,cap:filmLu[j+3]/20,sol:Math.abs(vy)<1.5,tElan:0});}else spectre.montre(false);}}
   else if(monde.fini)spectre.montre(false);
   // Panneaux d'aide
-  let a=null;const p=monde.p;for(const q of monde.niv.mots||[])if(Math.hypot(q.x-p.x,q.z-p.z)<q.r&&Math.abs(q.y-p.y)<4)a=q;if(monde.fini)a=null;if(a!==astuce){astuce=a;const e=$('#astuce');e.classList.toggle('on',!!a);if(a)e.textContent=tactile?a.tactile:a.txt;}
+  let a=null;const p=monde.p;for(const q of monde.niv.mots||[])if(Math.hypot(q.x-p.x,q.z-p.z)<q.r&&Math.abs(q.y-p.y)<4)a=q;if(monde.fini)a=null;if(a!==astuce){astuce=a;const e=$('#astuce');e.classList.toggle('on',!!a);if(a){e.textContent=tactile?a.tactile:a.txt;clearTimeout(tAst);tAst=setTimeout(()=>e.classList.remove('on'),5000);}}
   $('#tElan').classList.toggle('vide',!p.elan);
   // Traces : poussière de course, élan, traînée achetée
   tr-=dt;if(tr<0&&!(p.mort>0)){tr=0.035;const v=Math.hypot(p.vx,p.vz),t=heros.trainee;if(p.tElan>0)part.jet(p.x,p.y+0.8,p.z,['#ffffff','#b79bff'],3,{f:0.8,haut:0,g:0,d:0.35,s:0.34,e:0.9});if(t&&t.c.length&&v>2)jetTrainee(p,t);else if(p.sol&&v>6&&Math.random()<0.4)part.jet(p.x,p.y+0.08,p.z,poussiere(),1,{f:0.8,haut:1.4,d:0.35,s:0.16});if(p.vent&&Math.random()<0.6)part.jet(p.x,p.y,p.z,'#ffffff',1,{f:1.5,haut:-3,g:0,d:0.4,s:0.14});}
