@@ -7,7 +7,10 @@
 [hidden]{display:none!important}
 html,body{height:100%;margin:0;overflow:hidden;padding:0!important;overscroll-behavior:none}
 body{background:#2f9bf0;color:var(--nuit);font:800 16px/1.4 var(--texte);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#jeu{position:fixed;inset:0}
+/* Jamais de zoom de page : seuls les défilements utiles restent permis */
+html,body,#jeu,.ecran,#atelier{touch-action:none}
+.liste,.corps,.rayon,.etroite{touch-action:pan-y}.onglets,.palette{touch-action:pan-x}
+#jeu{position:fixed;left:0;top:0;width:100%;height:100%;transform-origin:0 0}
 #vue{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
 h1,h2,h3,p,dl,dd,ol{margin:0;padding:0}
 h2{font:400 32px/1.05 var(--titre)}h3{font:400 20px/1.1 var(--titre)}
@@ -94,7 +97,8 @@ kbd{font:800 13px/1 var(--texte);background:var(--pale);border-radius:7px;paddin
 .avance u{position:absolute;top:1px;width:10px;height:10px;border-radius:50%;background:#6b70ad;margin-left:-5px}.avance u.on{background:var(--vert)}
 #astuce{position:absolute;left:50%;bottom:calc(var(--b) + 26px);transform:translate(-50%,16px);opacity:0;transition:.25s;background:#fff;border-radius:18px;padding:12px 20px;font-size:18px;text-align:center;max-width:min(460px,calc(100vw - 32px));width:max-content;box-shadow:0 5px 0 rgba(18,20,58,.45);text-wrap:balance}
 #astuce.on{opacity:1;transform:translate(-50%,0)}
-.tact #astuce{bottom:auto;top:calc(var(--h) + 96px)}
+.tact #astuce{bottom:auto;top:calc(var(--h) + 88px);font-size:15px;padding:8px 14px;border-radius:14px}
+@media (min-width:640px){.tact #astuce{top:auto;bottom:calc(var(--b) + 8px);max-width:calc(100vw - 470px)}}
 #annonce{position:absolute;left:0;right:0;top:27%;text-align:center;font:400 clamp(34px,7vw,66px)/1 var(--titre);color:#fff;-webkit-text-stroke:.16em var(--nuit);paint-order:stroke fill;opacity:0;transform:scale(.7);transition:.22s cubic-bezier(.3,1.7,.5,1);padding:0 16px}
 #annonce.on{opacity:1;transform:none}#annonce small{display:block;font-size:.46em;color:var(--jaune);margin-bottom:.25em}
 #tactile{position:absolute;inset:0}
