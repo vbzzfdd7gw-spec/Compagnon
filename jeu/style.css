@@ -56,6 +56,7 @@ header h2{flex:1}
 .niv .et3{position:absolute;top:8px;left:8px;display:flex;gap:1px;background:var(--nuit);border-radius:10px;padding:4px 7px}
 .et3 svg{width:20px;height:20px;fill:#575c97}.et3 svg.on{fill:var(--jaune)}
 .niv .rec{position:absolute;top:8px;right:8px;background:var(--nuit);border-radius:10px;padding:4px 8px;font:800 14px/1.4 var(--texte);font-variant-numeric:tabular-nums}
+.niv .rec.neuf{background:var(--corail);font:400 15px/1.35 var(--titre);display:block}
 .niv.ferme{filter:grayscale(.85) brightness(.6);cursor:default}.niv .cad{position:absolute;inset:0 0 38px;display:grid;place-items:center}.niv .cad svg{width:46px;height:46px}
 
 /* Panneaux */
@@ -137,10 +138,11 @@ kbd{font:800 13px/1 var(--texte);background:var(--pale);border-radius:7px;paddin
   #titre{justify-content:space-between;padding:calc(var(--h) + 54px) var(--d) calc(var(--b) + 6px) var(--g)}
   #titre .logo{align-self:center;font-size:clamp(50px,16.5vw,84px)}.menu{align-self:center!important}
   .panneau{align-items:flex-end}.panneau .carte{width:100%;height:61%}.rayon{grid-template-columns:repeat(3,1fr)}#reglages .carte{height:74%}
-  h2{font-size:26px}.liste{gap:18px}.niv>b{font-size:15px}.niv .rec{display:none}
+  h2{font-size:26px}.liste{gap:18px}.niv>b{font-size:15px}.niv .rec:not(.neuf){display:none}
   .etoiles li{width:92px}.etoiles svg{width:66px;height:66px}.rang .b{font-size:18px;padding-inline:12px}
 }
 @media (max-height:460px){
+  .liste{grid-template-columns:1fr;gap:16px}.monde>div{grid-template-columns:repeat(4,1fr)}.niv>b{font-size:14px;padding:7px 9px 8px}.niv .rec:not(.neuf){display:none}.niv .rec.neuf{font-size:12px;padding:3px 6px}.et3 svg{width:15px;height:15px}
   .logo{font-size:52px}#titre{gap:12px;justify-content:center}.menu{gap:7px}.menu .b{font-size:18px;min-height:40px;padding:7px 14px 9px}.menu .gros{font-size:22px}
   h2{font-size:24px}.carte{padding:11px;gap:8px}.centre .etroite{padding:12px;gap:7px}.etroite .b{font-size:18px;min-height:40px;padding-block:7px 9px}.score b{font-size:44px}
   #victoire{justify-items:end}.bas .carte{width:min(400px,100%);padding:12px;gap:8px}.etoiles{margin-top:-30px}.etoiles svg{width:52px;height:52px}.palette button{width:66px}.palette canvas{height:34px}

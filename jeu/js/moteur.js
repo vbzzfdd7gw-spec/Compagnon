@@ -37,8 +37,11 @@ class Monde{
     const t=this.t;
     for(const b of this.solides){
       if(b.mv){
-        const o=b.mv[1]*Math.sin(t*b.mv[2]+(b.mv[3]||0)),a=b.mv[0];
-        const x=b.bx+(a==='x'?o:0),y=b.by+(a==='y'?o:0),z=b.bz+(a==='z'?o:0);
+        const A=b.mv[1],an=t*b.mv[2]+(b.mv[3]||0),o=A*Math.sin(an),a=b.mv[0];let ox=0,oy=0,oz=0;
+        if(a==='x')ox=o;else if(a==='y')oy=o;else if(a==='z')oz=o;
+        else if(a==='M'){ox=A*Math.cos(an);oz=o;} // manège : cercle à plat
+        else{oy=o;const h=-A*Math.cos(an)*b.mv[4];if(a==='Rx')ox=h;else oz=h;} // grande roue : on monte devant, on descend derrière
+        const x=b.bx+ox,y=b.by+oy,z=b.bz+oz;
         b.dx=x-b.x;b.dy=y-b.y;b.dz=z-b.z;b.x=x;b.y=y;b.z=z;
       }
       if(b.t==='clignote'){const u=(t/(b.per||3)+(b.ph||0))%1;b.on=u<0.62;b.alerte=u>0.44&&u<0.62;}
